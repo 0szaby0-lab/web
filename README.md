@@ -118,6 +118,16 @@ Express alapú weboldal szerver Discord naplózással és IP védelemmel.
   megjelenít, azt a látogató elvileg le tudja menteni (képernyőkép,
   gyorsítótár); a védelem a közvetlen, továbbküldött, idegen
   beágyazott és tömeges/szkriptelt letöltést zárja ki.
+- **Cloudflare Pages fő cím**: a `szaby.pages.dev` cím a fő cím, a
+  `cloudflare-pages/_worker.js` proxy minden kérést továbbít a Render
+  originre, útvonallal és queryvel (pl. `szaby.pages.dev/szaby`), a
+  böngészőben végig a pages.dev cím marad. A valódi látogatói IP-t a
+  proxy közös titokkal (`PROXY_SHARED_SECRET`) hitelesítve adja át,
+  így a VPN észlelés, a Discord naplózás és a tiltás a látogató
+  valódi IP-jére működik. Kulcs nélkül vagy rossz kulccsal a szerver
+  az átadott IP fejlécet figyelmen kívül hagyja, ezért a Render címre
+  közvetlenül érkező kérés nem hamisíthat látogatói IP-t.
+  Beállítás: `cloudflare-pages/README.md`.
 - Gyors oldalkiszolgálás: a naplózás háttérben fut, az oldal nem vár az
   ellenőrzésekre. Tömörítés és böngésző-gyorsítótár a statikus fájlokhoz.
 
@@ -138,6 +148,21 @@ Fontos: az ingyenes Render szolgáltatás 15 perc tétlenség után elalszik,
 az első látogató kb. egy percet vár az ébredésre. A fájlba mentett adatok
 (végleges tiltások, számláló) újraindításkor/újratelepítéskor elveszhetnek,
 mert az ingyenes csomag fájlrendszere nem állandó.
+
+## Fő cím: szaby.pages.dev (Cloudflare Pages proxy)
+
+1. Készíts egy hosszú, véletlen közös titkot. Ugyanazt az értéket add
+   meg Renderen az **Environment** fülön `PROXY_SHARED_SECRET` néven,
+   és a Cloudflare Pages projekt környezeti változói között is
+   (Production, titokként). A titkot csak a hoszting felületeken add
+   meg, GitHubra és chatbe soha.
+2. Cloudflare dashboard → **Workers & Pages** → **Create** → **Pages**,
+   projekt neve: `szaby`. Töltsd fel a `cloudflare-pages/` mappát
+   (benne a `_worker.js` fájllal), vagy Git kapcsolatnál a projekt
+   gyökérkönyvtára legyen `cloudflare-pages`, build parancs nélkül.
+3. Deploy után a fő cím: `https://szaby.pages.dev/` (útvonalakkal,
+   pl. `https://szaby.pages.dev/szaby`). Részletek és ellenőrzési
+   lépések: `cloudflare-pages/README.md`.
 
 ## Helyi futtatás
 
@@ -185,7 +210,8 @@ A régi, előtag nélküli nevek visszafelé kompatibilisen továbbra is működ
 | `DISABLE_AUTO_PROXY` | `true` esetén csak a kézi `proxies.txt` használata |
 | `ALLOW_DIRECT_GEO` | Alapból `true`: ha egy proxy sem működik, végső esetben direkt geo lekérés. `false` esetén soha nem kérdez proxy nélkül, inkább geo adat nélkül naplóz |
 | `PROXY_LIST_URLS` | Saját proxy lista URL-ek vesszővel |
-| `ALLOWED_ORIGINS` | Jelentő API elfogadott domainei (alap: szaby.is-a.dev) |
+| `PROXY_SHARED_SECRET` | Cloudflare Pages proxy közös titka: csak ezzel a kulccsal fogadja el a szerver a proxy által átadott valódi látogatói IP-t. Ugyanaz az érték kell Renderen és a Pages környezeti változói között, csak a hoszting felületeken |
+| `ALLOWED_ORIGINS` | Jelentő API elfogadott domainei (alap: szaby.is-a.dev,szaby.pages.dev) |
 | `TRUST_CLOUDFLARE` | Csak Cloudflare mögött legyen `true` |
 | `TRUST_PROXY_HOPS` | Megbízható proxy ugrások (Renderen alap: 1) |
 | `DATA_DIR` | Adatfájlok mappája (alap: projekt mappa) |

@@ -28,3 +28,7 @@ services:
         sync: false
       - key: ALLOWED_VPN_IPS
         sync: false
+      - key: PROXY_SHARED_SECRET
+        sync: false
+      - key: ALLOWED_ORIGINS
+        value: szaby.is-a.dev,szaby.pages.dev

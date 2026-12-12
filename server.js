@@ -5,6 +5,7 @@ const axios = require('axios');
 const compression = require('compression');
 const path = require('path');
 const fs = require('fs');
+const net = require('net');
 const crypto = require('crypto');
 const { SocksProxyAgent } = require('socks-proxy-agent');
 
@@ -37,6 +38,13 @@ const PROXYCHECK_API_KEY = process.env.I_PROXYCHECK_API_KEY || process.env.PROXY
 const ADMIN_PASSWORD = process.env.G_ADMIN_PASSWORD || process.env.ADMIN_PASSWORD;
 const COUNTER_API_URL = process.env.COUNTER_API_URL;
 const TRUST_CLOUDFLARE = process.env.TRUST_CLOUDFLARE === 'true';
+// Cloudflare Pages proxy (szaby.pages.dev) közös titka. Csak ezzel a
+// kulccsal hisszük el az X-Szaby-Client-IP fejlécet; kulcs nélkül vagy
+// rossz kulccsal a fejlécet teljesen figyelmen kívül hagyjuk, így a
+// Render címre közvetlenül érkező kérés nem hamisíthat látogatói IP-t.
+// Ugyanezt az értéket kell beállítani Renderen és a Pages környezeti
+// változóiban is, csak a hoszting felületeken, soha nem a kódban.
+const PROXY_SHARED_SECRET = process.env.PROXY_SHARED_SECRET || '';
 const IP_CACHE_MS = (parseFloat(process.env.IP_CACHE_HOURS || '24') || 24) * 60 * 60 * 1000;
 // Ütemezett proxy generálás/frissítés: alapból 24 óránként újakat tesztelünk.
 const PROXY_REFRESH_MS = (parseFloat(process.env.PROXY_REFRESH_HOURS || '24') || 24) * 60 * 60 * 1000;
@@ -44,7 +52,8 @@ const DISABLE_AUTO_PROXY = process.env.DISABLE_AUTO_PROXY === 'true';
 const PROXY_LIST_URLS = (process.env.PROXY_LIST_URLS ||
   'https://proxy-scraper.de/socks5.txt,https://proxy-scraper.de/http.txt')
   .split(',').map(s => s.trim()).filter(Boolean);
-const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || 'szaby.is-a.dev')
+const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS ||
+  'szaby.is-a.dev,szaby.pages.dev')
   .split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
 const LOG_EVERY_VISIT = process.env.LOG_EVERY_VISIT !== 'false'; // alapból minden látogatás naplózva
 // A látogató napló ennyi ideig vár a geo/VPN lekérdezésre. Ha halott vagy
@@ -133,7 +142,66 @@ function normalizeIp(ip) {
   return ip.toLowerCase();
 }
 
+function headerValue(req, name) {
+  const value = req.headers ? req.headers[name] : null;
+  return Array.isArray(value) ? value[0] : value;
+}
+
+// A Pages proxy kulcsának ellenőrzése időzítésbiztos összehasonlítással.
+// Mindkét értéket hash-eljük, így eltérő hossz esetén sem szivárog
+// információ, és a timingSafeEqual mindig azonos méretű buffert kap.
+function hasValidProxyKey(req) {
+  if (!PROXY_SHARED_SECRET) return false;
+  const given = headerValue(req, 'x-szaby-proxy-key');
+  if (typeof given !== 'string' || !given) return false;
+  const givenHash = crypto.createHash('sha256').update(given).digest();
+  const expectedHash = crypto.createHash('sha256')
+    .update(PROXY_SHARED_SECRET).digest();
+  return crypto.timingSafeEqual(givenHash, expectedHash);
+}
+
+// Csak érvényes proxy kulccsal elfogadott, valódi látogatói IP a
+// Cloudflare Pages proxyból. Rossz/hiányzó kulcsnál null, ilyenkor a
+// fejlécet figyelmen kívül hagyjuk.
+function getTrustedProxyClientIp(req) {
+  if (!hasValidProxyKey(req)) return null;
+  const raw = headerValue(req, 'x-szaby-client-ip');
+  if (typeof raw !== 'string') return null;
+  const ip = normalizeIp(raw.trim()
+    .replace(/^\[(.*)\](?::\d+)?$/, '$1')
+    .replace(/^(\d+\.\d+\.\d+\.\d+):\d+$/, '$1'));
+  return net.isIP(ip) ? ip : null;
+}
+
+// A böngészőben látható (fő) cím: érvényes proxy kulcs esetén a Pages
+// proxy által küldött host/protokoll (pl. szaby.pages.dev), különben a
+// közvetlenül elért cím. Így a naplókban és az eredet-ellenőrzésben is
+// a fő cím szerepel, nem a Render origin.
+function getPublicHost(req) {
+  if (hasValidProxyKey(req)) {
+    const forwarded = String(
+      headerValue(req, 'x-szaby-forwarded-host') || '').trim().toLowerCase();
+    if (/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+(?::\d{1,5})?$/
+      .test(forwarded)) return forwarded;
+  }
+  return req.get ? (req.get('host') || '') : (req.headers?.host || '');
+}
+
+function getPublicProtocol(req) {
+  if (hasValidProxyKey(req)) {
+    const forwarded = String(
+      headerValue(req, 'x-szaby-forwarded-proto') || '').trim().toLowerCase();
+    if (forwarded === 'https' || forwarded === 'http') return forwarded;
+  }
+  return req.protocol || 'http';
+}
+
 function getClientIp(req) {
+  // Cloudflare Pages proxy: csak közös titokkal hitelesített kérésből
+  // vesszük át a valódi látogatói IP-t (VPN észlelés, naplózás és
+  // tiltás is erre az IP-re működik, nem a Cloudflare/Render címre).
+  const trustedProxyIp = getTrustedProxyClientIp(req);
+  if (trustedProxyIp) return trustedProxyIp;
   // A cf-connecting-ip fejlécet csak akkor hisszük el, ha tényleg Cloudflare mögött futunk.
   if (TRUST_CLOUDFLARE && req.headers['cf-connecting-ip']) {
     return normalizeIp(req.headers['cf-connecting-ip']);
@@ -3172,7 +3240,7 @@ app.use((req, res, next) => {
     // Tiltott eszköz másik IP-ről (cookie azonosító alapján azonnal).
     const deviceBan = checkDeviceBan(ip, deviceId, deviceIdentity.fingerprint);
     if (deviceBan) {
-      const fullUrl = `${req.protocol}://${req.get('host')}${req.originalUrl}`;
+      const fullUrl = `${getPublicProtocol(req)}://${getPublicHost(req)}${req.originalUrl}`;
       notifyDeviceBanAttempt(ip, fullUrl, deviceBan,
         req.headers['user-agent'] || '').catch(e =>
         console.error('Eszköz tiltás napló hiba:', e.message));
@@ -3441,7 +3509,7 @@ async function handlePresence(req, res) {
     : (req.body && typeof req.body.page === 'string' ? req.body.page : '/');
   const page = (rawPage.startsWith('/') && !rawPage.startsWith('//'))
     ? rawPage.slice(0, 200) : '/';
-  const fullUrl = `${req.protocol}://${req.get('host')}${page}`;
+  const fullUrl = `${getPublicProtocol(req)}://${getPublicHost(req)}${page}`;
 
   if (MY_IPS.includes(ip) || WHITELISTED_IPS.includes(ip) || isPrivateIp(ip)) {
     // Saját/fehérlistás nyilvános IP eredetiként rögzül, így VPN-re
@@ -3673,7 +3741,7 @@ app.use(async (req, res, next) => {
     fingerprint: serverComponent ? { server: serverComponent } : null
   };
   rememberDeviceInfo(ip, userAgent, null, htmlDeviceIdentity);
-  const fullUrl = `${req.protocol}://${req.get('host')}${req.originalUrl}`;
+  const fullUrl = `${getPublicProtocol(req)}://${getPublicHost(req)}${req.originalUrl}`;
   console.log(`👀 HTML látogatás: ${req.method} ${req.path} IP: ${ip || 'ismeretlen'}`);
 
   const sessionOriginalIp = getSessionOriginalIp(req);
@@ -4000,7 +4068,7 @@ function isAllowedOrigin(req) {
     ...ALLOWED_ORIGINS,
     'localhost',
     '127.0.0.1',
-    (req.get('host') || '').split(':')[0].toLowerCase()
+    (getPublicHost(req) || '').split(':')[0].toLowerCase()
   ]);
   for (const header of [req.get('origin'), req.get('referer')]) {
     if (!header) continue;
@@ -4152,7 +4220,7 @@ function isOwnOriginHeader(value, host) {
 }
 
 function assetRequestAllowed(req) {
-  const host = req.get('host');
+  const host = getPublicHost(req);
   const fetchSite = String(req.headers['sec-fetch-site'] || '').toLowerCase();
   const fetchDest = String(req.headers['sec-fetch-dest'] || '').toLowerCase();
   const fetchMode = String(req.headers['sec-fetch-mode'] || '').toLowerCase();
@@ -4650,7 +4718,7 @@ app.post('/api/asset-token', express.json({ limit: '16kb' }), (req, res) => {
     ? req.body.paths.slice(0, 50) : [];
   const urls = {};
   for (const rawPath of requested) {
-    const resolved = resolveLocalAssetUrl(rawPath, '/', req.get('host'));
+    const resolved = resolveLocalAssetUrl(rawPath, '/', getPublicHost(req));
     if (!resolved) continue;
     const fullPath = path.join(__dirname, 'public', resolved.cleanPath);
     try {
@@ -4707,7 +4775,7 @@ app.use((req, res, next) => {
   }
   const bindingId = assetSessionId(req, res, true);
   const rewritten = injectFileProtection(rewriteHtmlAssets(
-    html, htmlFile.baseDir, bindingId, req.get('host')));
+    html, htmlFile.baseDir, bindingId, getPublicHost(req)));
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   res.setHeader('Cache-Control', 'no-cache');
   res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
@@ -4735,7 +4803,7 @@ function serveTransformedAsset(req, res, cleanPath, ext, bindingId) {
     if (ext === '.css') {
       const baseDir = '/' + path.posix.dirname(cleanPath) + '/';
       body = minifyCss(rewriteCssAssetUrls(
-        source, baseDir, bindingId, req.get('host')));
+        source, baseDir, bindingId, getPublicHost(req)));
     } else {
       body = protectJavaScript(source);
     }
@@ -4905,6 +4973,8 @@ if (require.main === module) {
 
 module.exports = {
   app, parseProxyList, normalizeIp, isPrivateIp, getClientIp,
+  hasValidProxyKey, getTrustedProxyClientIp, getPublicHost,
+  getPublicProtocol, ALLOWED_ORIGINS,
   // Teszteléshez (mockolt HTTP-vel, hálózat nélkül):
   fetchGeo, isGeoLimitResponse, isProviderLimitResponse, geoFailureReason,
   GEO_PROVIDERS, testProxy, isProxyExhausted, selectFastProxies,

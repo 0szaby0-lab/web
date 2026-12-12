@@ -1594,10 +1594,16 @@ function unbanIp(ip) {
 //    hálózat stb.) komponensenként hash-t küld; nyers ujjlenyomat adat
 //    nem kerül sem tárolásra, sem Discord naplóba. Azonosító hiányában
 //    (adattörlés/inkognitó) csak erős, többjeles egyezés blokkol.
-// Korlát: 100%-os eszközazonosítás weben nincs; másik böngésző/eszköz
-// vagy alapos adattörlés + eltérő jelek átjuthat, azonos típusú
-// eszközök jelei pedig hasonlíthatnak, ezért az ujjlenyomat küszöb
-// szigorú (több magas entrópiájú jel egyezése kell).
+// 3. Külön hardver profil a böngészőtől lehetőleg független jelekből
+//    (fizikai képernyő, normalizált GPU, rendszer betűtípusok,
+//    időzóna/nyelv, CPU/RAM, platform, kijelző, érintés, média
+//    eszközök). Másik böngészőben a canvas/audio/UA/hanglista eltérhet,
+//    de ez nem vétózza a hardver profil szigorú, több ritka jelből
+//    álló egyezését.
+// Korlát: 100%-os eszközazonosítás weben nincs; másik böngésző a
+// legnehezebb eset, és alapos adattörlés + eltérő jelek átjuthat.
+// Azonos típusú eszközök hardver jelei is hasonlíthatnak, ezért a
+// hardver küszöb szigorú, és megkülönböztető jel eltérése vétóz.
 // ==========================================
 const DEVICE_COOKIE = 'szaby_device';
 const DEVICE_COOKIE_TTL_MS = 365 * 24 * 60 * 60 * 1000;
@@ -1606,7 +1612,11 @@ const FINGERPRINT_COMPONENTS = [
   'canvas', 'webgl', 'audio', 'fonts', 'voices', 'math', 'intl',
   'webglPrecision', 'display', 'input', 'keyboard', 'screen', 'hardware',
   'locale', 'browser', 'media', 'storage', 'battery', 'network', 'misc',
-  'server'
+  'server',
+  // Böngészők közötti hardver profil (külön pontozással alább).
+  'hwScreen', 'hwGpu', 'hwGpuVendor', 'hwGpuCaps', 'hwFonts',
+  'hwLocale', 'hwCores', 'hwMemory', 'hwPlatform', 'hwModel',
+  'hwDisplay', 'hwInput', 'hwMedia'
 ];
 // Súlyok az erős egyezéshez. Stabil, eszközre jellemző jelek nagyobb
 // súllyal; változékony/inkognitóban eltérő jelek (akku, hálózat,
@@ -1617,8 +1627,25 @@ const FINGERPRINT_WEIGHTS = {
   canvas: 3, webgl: 3, audio: 3, fonts: 2, voices: 2, math: 2,
   intl: 1, webglPrecision: 1, display: 1, input: 1, keyboard: 2,
   screen: 2, hardware: 2, locale: 1, browser: 1, media: 0, storage: 0,
-  battery: 0, network: 0, misc: 1, server: 1
+  battery: 0, network: 0, misc: 1, server: 1,
+  // A hardver profil nem duplázza az általános pontszámot; külön,
+  // szigorúbb szabályrendszer értékeli (HARDWARE_PROFILE_WEIGHTS).
+  hwScreen: 0, hwGpu: 0, hwGpuVendor: 0, hwGpuCaps: 0, hwFonts: 0,
+  hwLocale: 0, hwCores: 0, hwMemory: 0, hwPlatform: 0, hwModel: 0,
+  hwDisplay: 0, hwInput: 0, hwMedia: 0
 };
+// Hardver profil súlyai és kötelező jelei. A GPU és a rendszer
+// betűtípusok megkülönböztető jelek: ha bármelyik összehasonlítható
+// és eltér, a hardver profil nem blokkol, így azonos modellű másik
+// eszköz eltérő GPU/font jellel nem blokkolódik tévesen.
+const HARDWARE_PROFILE_WEIGHTS = {
+  hwScreen: 3, hwGpu: 3, hwGpuVendor: 1, hwGpuCaps: 2, hwFonts: 2,
+  hwLocale: 2, hwCores: 2, hwMemory: 1, hwPlatform: 2, hwModel: 2,
+  hwDisplay: 1, hwInput: 1, hwMedia: 1
+};
+const HARDWARE_PROFILE_MANDATORY = [
+  'hwScreen', 'hwGpu', 'hwFonts', 'hwLocale'
+];
 const FINGERPRINT_HIGH_ENTROPY = [
   'canvas', 'webgl', 'audio', 'fonts', 'voices', 'math'
 ];
@@ -1693,16 +1720,30 @@ function fingerprintOverallHash(fingerprint) {
 // - horgony kell: canvas vagy audio egyezés, hiányukban WebGL +
 //   betűtípusok együttes egyezése;
 // - vétó: ha a canvas és az audio is összehasonlítható és mindkettő
-//   eltér, nem blokkolunk, így azonos modellű másik eszköz (amely
-//   minden modell-jelet megoszt) nem blokkolódik tévesen.
-// Erős egyezés: horgony, legalább 62% arány, legalább 2 magas
-// entrópiájú jel, és (legalább 5 komponens + 9 pont, vagy legalább
-// 4 komponens + 10 pont + 80% arány + 3 magas entrópiájú jel).
+//   eltér, az általános ujjlenyomat nem blokkol, így azonos modellű
+//   másik eszköz (amely minden modell-jelet megoszt) nem blokkolódik
+//   tévesen.
+// Általános erős egyezés: horgony, legalább 62% arány, legalább 2
+// magas entrópiájú jel, és (legalább 5 komponens + 9 pont, vagy
+// legalább 4 komponens + 10 pont + 80% arány + 3 magas entrópiájú
+// jel).
+// Böngészők közötti hardver erős egyezés: fizikai képernyő + GPU +
+// rendszer betűtípusok + időzóna/nyelv kötelezően egyezik, CPU vagy
+// RAM is megerősíti, legalább 7 hardver komponens és 13 pont egyezik,
+// az arány legalább 82%, és legfeljebb egy nem kötelező hardver jel
+// tér el. Ilyenkor a canvas/audio/UA/hanglista eltérése (másik
+// böngésző) nem vétó. Ha viszont a GPU vagy a betűtípusok eltérnek,
+// a hardver profil nem blokkol.
 function fingerprintMatchScore(a, b) {
   const result = {
     score: 0, matched: [], mismatched: [], highEntropy: 0,
     anchor: false, anchorVeto: false, comparable: 0, ratio: 0,
-    strong: false
+    strong: false, generalStrong: false, hardwareStrong: false,
+    crossBrowser: false,
+    hardware: {
+      score: 0, matched: [], mismatched: [], comparable: 0,
+      ratio: 0, strong: false
+    }
   };
   if (!a || !b) return result;
   for (const key of FINGERPRINT_COMPONENTS) {
@@ -1724,11 +1765,40 @@ function fingerprintMatchScore(a, b) {
   result.anchorVeto = FINGERPRINT_ANCHORS.every(k => mismatched.has(k));
   result.ratio = result.comparable
     ? result.score / result.comparable : 0;
-  result.strong = result.anchor && !result.anchorVeto &&
+  result.generalStrong = result.anchor && !result.anchorVeto &&
     result.ratio >= 0.62 && result.highEntropy >= 2 &&
     ((result.matched.length >= 5 && result.score >= 9) ||
      (result.matched.length >= 4 && result.score >= 10 &&
       result.ratio >= 0.8 && result.highEntropy >= 3));
+
+  // Külön hardver profil: böngésző-specifikus jelek (canvas, audio,
+  // hanglista, pluginok, UA/motor, math/Intl formázás) itt nem
+  // szerepelnek, ezért másik böngészőben sem vétózzák az egyezést.
+  for (const [key, weight] of Object.entries(HARDWARE_PROFILE_WEIGHTS)) {
+    if (!a[key] || !b[key]) continue;
+    result.hardware.comparable += weight;
+    if (a[key] === b[key]) {
+      result.hardware.score += weight;
+      result.hardware.matched.push(key);
+    } else {
+      result.hardware.mismatched.push(key);
+    }
+  }
+  const hwMatched = new Set(result.hardware.matched);
+  const hwMismatched = new Set(result.hardware.mismatched);
+  result.hardware.ratio = result.hardware.comparable
+    ? result.hardware.score / result.hardware.comparable : 0;
+  result.hardware.strong =
+    HARDWARE_PROFILE_MANDATORY.every(k => hwMatched.has(k)) &&
+    !HARDWARE_PROFILE_MANDATORY.some(k => hwMismatched.has(k)) &&
+    (hwMatched.has('hwCores') || hwMatched.has('hwMemory')) &&
+    result.hardware.matched.length >= 7 &&
+    result.hardware.score >= 13 &&
+    result.hardware.ratio >= 0.82 &&
+    result.hardware.mismatched.length <= 1;
+  result.hardwareStrong = result.hardware.strong;
+  result.crossBrowser = result.hardwareStrong && !result.generalStrong;
+  result.strong = result.generalStrong || result.hardwareStrong;
   return result;
 }
 // Szerver oldali ujjlenyomat komponens a kérés fejléceiből: Client

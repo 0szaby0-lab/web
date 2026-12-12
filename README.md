@@ -218,23 +218,43 @@ internettel/IP-ről se lehessen belépni, amíg a tiltás tart:
    komponens és 9 pont (vagy 4 komponens, 10 pont, 80% arány, 3
    magas entrópiájú jel), és horgony jel egyezése (canvas vagy
    audio, hiányukban WebGL + betűtípusok együtt). Ha a canvas és az
-   audio is összehasonlítható és mindkettő eltér, nem blokkol, így
-   azonos modellű másik eszköz nem blokkolódik tévesen. A
-   változékony jelek (akku, hálózat, tároló, média eszközök száma)
-   súly nélküliek, nem rontják az egyezést.
-3. Másik IP-ről érkező tiltott eszköz/session tiltott oldalt kap
+   audio is összehasonlítható és mindkettő eltér, az általános
+   ujjlenyomat nem blokkol, így azonos modellű másik eszköz nem
+   blokkolódik tévesen. A változékony jelek (akku, hálózat, tároló,
+   média eszközök száma) az általános pontozásban súly nélküliek,
+   nem rontják az egyezést.
+3. **Böngészők közötti hardver profil**: külön pontozás a
+   böngészőtől lehetőleg független jelekből — fizikai képernyő
+   felbontás/pixelarány, normalizált GPU renderer és gyártó, WebGL
+   hardver korlátok, rendszer betűtípusok, időzóna/nyelv, CPU
+   magok, RAM, érintőpontok, platform/modell, színskála/HDR,
+   pointer/hover és média eszközök száma. Másik böngészőben a
+   canvas, audio, hanglista, pluginok és UA/motor eltérhet, de ez
+   nem vétózza a hardver profilt. A hardver profil önmagában csak
+   szigorú kombinációval blokkol: fizikai képernyő + GPU +
+   betűtípusok + időzóna/nyelv kötelezően egyezik, CPU vagy RAM is
+   megerősíti, legalább 7 hardver komponens és 13 pont egyezik, az
+   arány legalább 82%, és legfeljebb egy nem kötelező hardver jel
+   tér el. Ha a GPU vagy a betűtípusok összehasonlítható és eltér,
+   a hardver profil nem blokkol, így azonos modellű másik eszköz
+   eltérő GPU/font jellel nem blokkolódik tévesen.
+4. Másik IP-ről érkező tiltott eszköz/session tiltott oldalt kap
    hátralévő idővel és okkal, a tiltás naplóba pedig „Tiltott eszköz
    próbált belépni másik IP-ről” üzenet megy, eszköz+IP páronként
    egyszer. A `heartbeat.js` verzióparaméterrel és `no-cache`
    fejléccel megy ki, hogy régi, eszközadatot még nem küldő verzió ne
    ragadjon a böngésző gyorsítótárában.
-4. Az admin felületen látszanak a tiltott eszközök és feloldhatók;
+5. Az admin felületen látszanak a tiltott eszközök és feloldhatók;
    az IP feloldása az eszköz- és sessiontiltást is oldja, és fordítva.
-5. Saját/fehérlistás IP eszköze nem kerül eszköz tiltás alá, és
+6. Saját/fehérlistás IP eszköze nem kerül eszköz tiltás alá, és
    saját/fehérlistás IP-ről nem blokkol az eszköz tiltás.
 
-Korlát őszintén: 100%-os eszközazonosítás weben nincs. Másik böngésző
-vagy eszköz, illetve alapos adattörlés eltérő jelekkel átjuthat;
-azonos típusú eszközök jelei hasonlíthatnak, ezért szigorú az
-ujjlenyomat küszöb. Az eszköz tiltások memóriában vannak, szerver
-újrainduláskor törlődnek (mint az időszakos IP tiltások).
+Korlát őszintén: 100%-os eszközazonosítás weben nincs, másik
+böngésző a legnehezebb eset. Ha a másik böngésző elfedi vagy más
+formában adja a GPU-t, eltérően érzékeli a rendszer betűtípusokat,
+vagy több hardver jelet nem ad ki, a hardver profil nem blokkol.
+Azonos modellű eszközök hardver jelei is erősen hasonlíthatnak;
+ha minden kötelező és megerősítő jelük megegyezik, weben nem
+különböztethetők meg megbízhatóan. Az eszköz tiltások memóriában
+vannak, szerver újrainduláskor törlődnek (mint az időszakos IP
+tiltások).

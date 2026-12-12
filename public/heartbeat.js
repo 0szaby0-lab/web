@@ -9,8 +9,12 @@
 // math, Intl formázás, kijelző/input képességek, billentyűzet
 // elrendezés, képernyő, hardver, nyelv/időzóna, böngésző motor,
 // pluginok, média eszközök száma, tároló, akku, hálózat stb.)
-// komponensenként hash készül kliens
-// oldalon, nyers ujjlenyomat adat nem hagyja el a böngészőt.
+// komponensenként hash készül kliens oldalon, nyers ujjlenyomat adat
+// nem hagyja el a böngészőt. Külön hardver profil is készül a
+// böngészőtől lehetőleg független jelekből (fizikai képernyő,
+// normalizált GPU, rendszer betűtípusok, időzóna/nyelv, CPU/RAM,
+// platform/modell, kijelző, érintés, média eszközök), hogy másik
+// böngészőben is felismerhető legyen a tiltott eszköz.
 (function () {
   var checking = false;
   var stopped = false;
@@ -243,6 +247,121 @@
       });
       return detected.join(',');
     }, '');
+  }
+  // GPU név normalizálása böngészők között: az ANGLE/Direct3D/OpenGL
+  // csomagolást, gyártónevet és driver verziókat levágjuk, hogy pl.
+  // „ANGLE (Qualcomm, Adreno (TM) 740, OpenGL ES 3.2)” és
+  // „Adreno (TM) 740” ugyanazt a hardver jelet adja.
+  function normalizeGpuText(value) {
+    var text = String(value || '').toLowerCase();
+    var angle = text.match(/angle\s*\((.*)\)\s*$/);
+    if (angle) text = angle[1];
+    text = text
+      .replace(/\b(direct3d|opengl es|opengl|vulkan|metal)\s*\d+(\.\d+)*\b/g, ' ')
+      .replace(/\b(direct3d|opengl es|opengl|vulkan|metal|angle|renderer|graphics|tm)\b/g, ' ')
+      .replace(/\b(qualcomm|arm|apple|intel|nvidia|amd|google|samsung|mediatek|imagination technologies)\b/g, ' ')
+      .replace(/\b\d+(\.\d+){2,}\b/g, ' ')
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim().replace(/\s+/g, ' ');
+    var seen = {};
+    return text.split(' ').filter(function (token) {
+      if (!token || seen[token]) return false;
+      seen[token] = true;
+      return true;
+    }).join(' ');
+  }
+  function hardwareGpuVendorSignal(device) {
+    var raw = String((device && device.gpuVendor) || '') + ' ' +
+      String((device && device.gpu) || '');
+    var text = raw.toLowerCase();
+    var vendors = ['qualcomm', 'arm', 'apple', 'intel', 'nvidia', 'amd',
+      'google', 'samsung', 'mediatek', 'imagination'];
+    for (var i = 0; i < vendors.length; i++) {
+      if (text.indexOf(vendors[i]) !== -1) return vendors[i];
+    }
+    if (/adreno/.test(text)) return 'qualcomm';
+    if (/mali/.test(text)) return 'arm';
+    if (/xclipse/.test(text)) return 'samsung';
+    if (/powervr/.test(text)) return 'imagination';
+    return '';
+  }
+  // WebGL hardver korlátok kiterjesztéslista és shader precízió
+  // nélkül: ezek inkább a GPU-tól, mint a böngészőtől függenek.
+  function hardwareGpuCapsSignal() {
+    return safe(function () {
+      var canvas = document.createElement('canvas');
+      var gl = canvas.getContext('webgl') ||
+        canvas.getContext('experimental-webgl');
+      if (!gl) return '';
+      var parts = [];
+      ['MAX_TEXTURE_SIZE', 'MAX_CUBE_MAP_TEXTURE_SIZE',
+        'MAX_RENDERBUFFER_SIZE', 'MAX_VIEWPORT_DIMS',
+        'MAX_VERTEX_ATTRIBS', 'MAX_VERTEX_UNIFORM_VECTORS',
+        'MAX_FRAGMENT_UNIFORM_VECTORS', 'MAX_VARYING_VECTORS',
+        'MAX_TEXTURE_IMAGE_UNITS', 'MAX_VERTEX_TEXTURE_IMAGE_UNITS',
+        'MAX_COMBINED_TEXTURE_IMAGE_UNITS', 'ALIASED_LINE_WIDTH_RANGE',
+        'ALIASED_POINT_SIZE_RANGE', 'RED_BITS', 'GREEN_BITS', 'BLUE_BITS',
+        'ALPHA_BITS', 'DEPTH_BITS', 'STENCIL_BITS', 'SAMPLES']
+        .forEach(function (name) {
+          var v = safe(function () { return gl.getParameter(gl[name]); }, '');
+          parts.push(name + '=' +
+            (v && v.length ? Array.from(v).join(',') : v));
+        });
+      var lose = gl.getExtension('WEBGL_lose_context');
+      if (lose) lose.loseContext();
+      return parts.join('|');
+    }, '');
+  }
+  // Kijelző hardver képességek felhasználói preferenciák nélkül.
+  function hardwareDisplaySignal() {
+    return [
+      'gamut-srgb=' + mediaQuery('(color-gamut: srgb)'),
+      'gamut-p3=' + mediaQuery('(color-gamut: p3)'),
+      'gamut-rec2020=' + mediaQuery('(color-gamut: rec2020)'),
+      'hdr=' + mediaQuery('(dynamic-range: high)'),
+      'video-hdr=' + mediaQuery('(video-dynamic-range: high)'),
+      'monochrome=' + mediaQuery('(monochrome)'),
+      'colorDepth=' + safe(function () { return screen.colorDepth; }, '')
+    ].join('|');
+  }
+  // Platform hardver profilhoz: operációs rendszer család, eszköz
+  // forma és architektúra, böngészőnév/verzió nélkül.
+  function hardwarePlatformSignal() {
+    var ua = navigator.userAgent || '';
+    var platform = String(navigator.platform || '').toLowerCase();
+    var os = 'other';
+    if (/android/i.test(ua)) os = 'android';
+    else if (/iphone|ipad|ipod/i.test(ua)) os = 'ios';
+    else if (/windows/i.test(ua)) os = 'windows';
+    else if (/macintosh|mac os x/i.test(ua)) os = 'macos';
+    else if (/cros/i.test(ua)) os = 'chromeos';
+    else if (/linux/i.test(ua)) os = 'linux';
+    var form = 'desktop';
+    if (/ipad|tablet/i.test(ua) ||
+        (/android/i.test(ua) && !/mobile/i.test(ua))) form = 'tablet';
+    else if (/iphone|ipod|mobile/i.test(ua)) form = 'mobile';
+    var arch = '';
+    var archText = (ua + ' ' + platform).toLowerCase();
+    if (/aarch64|arm64|armv8|armv9/.test(archText)) arch = 'arm64';
+    else if (/x86_64|amd64|win64|x64/.test(archText)) arch = 'x64';
+    else if (/armv7|arm/.test(archText)) arch = 'arm';
+    else if (/i686|i386|x86/.test(archText)) arch = 'x86';
+    return [os, form, arch].join('|');
+  }
+  // Modell, ha a böngésző kiadja. Másik böngészőben hiányozhat;
+  // ilyenkor nem számít eltérésnek, csak megerősítő jel.
+  function hardwareModelSignal(device) {
+    var model = device && device.model ? String(device.model) : '';
+    if (!model) {
+      var match = String(navigator.userAgent || '')
+        .match(/Android[^;)]*;\s*([^;)]+?)(?:\s+Build\/|\))/i);
+      if (match) model = match[1];
+    }
+    model = model.toLowerCase()
+      .replace(/\b(build|mobile|tablet)\b/g, ' ')
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim().replace(/\s+/g, ' ');
+    return model.length >= 3 ? model : '';
   }
   // Speech synthesis hangok listája: eszközönként/böngészőnként
   // jellegzetes, stabil jel. A lista néha csak esemény után töltődik.
@@ -492,6 +611,41 @@
       // Aktuális UTC eltolás nélkül: nyári időszámítás váltáskor
       // változna, az időzóna neve stabilabb jel.
     ].join('|');
+    // Böngészők közötti hardver profil jelei. A fizikai képernyőméret
+    // CSS méret × pixelarány, tájolás-függetlenül rendezve, hogy
+    // zoom/forgatás/másik böngésző sávjai ne változtassák meg.
+    var pixelRatio = Number(window.devicePixelRatio || 1);
+    var physicalDims = screenDims.map(function (dim) {
+      return Math.round(dim * pixelRatio);
+    }).sort(function (a, b) { return a - b; });
+    var hwScreenParts = [
+      physicalDims[0], physicalDims[1],
+      Math.round(pixelRatio * 1000) / 1000,
+      safe(function () { return screen.colorDepth; }, ''),
+      safe(function () { return screen.pixelDepth; }, ''),
+      nav.maxTouchPoints || 0
+    ].join('|');
+    var hwLocaleParts = [
+      safe(function () {
+        return Intl.DateTimeFormat().resolvedOptions().timeZone;
+      }, ''),
+      String(nav.language || '').toLowerCase(),
+      (nav.languages || []).slice(0, 3).map(function (lang) {
+        return String(lang).toLowerCase();
+      }).join(',')
+    ].join('|');
+    var hwCoresParts = [
+      nav.hardwareConcurrency || '', nav.maxTouchPoints || 0
+    ].join('|');
+    var hwMemoryParts = nav.deviceMemory
+      ? String(nav.deviceMemory) : '';
+    var hwInputParts = [
+      nav.maxTouchPoints || 0,
+      'pointer-coarse=' + mediaQuery('(pointer: coarse)'),
+      'pointer-fine=' + mediaQuery('(pointer: fine)'),
+      'hover=' + mediaQuery('(hover: hover)'),
+      'any-hover=' + mediaQuery('(any-hover: hover)')
+    ].join('|');
     // Böngésző jel verziószámok nélkül, hogy böngésző frissítés után
     // is egyezzen (a motor/platform marad).
     var uaStable = (nav.userAgent || '')
@@ -549,11 +703,12 @@
     } catch (e) { /* akku nem elérhető */ }
     // Csak nem üres jelek hash-elődnek: a hiányzó jel (pl. nincs audio
     // vagy hanglista) ne számítson egyezésnek két eszköz között.
+    var fontsPromise = Promise.resolve(fontsSignal());
     var rawSignals = [
       ['canvas', Promise.resolve(canvasSignal())],
       ['webgl', Promise.resolve(webglSignal())],
       ['audio', audioSignal()],
-      ['fonts', Promise.resolve(fontsSignal())],
+      ['fonts', fontsPromise],
       ['voices', voicesSignal()],
       ['math', Promise.resolve(mathSignal())],
       ['intl', Promise.resolve(intlSignal())],
@@ -569,7 +724,22 @@
       ['storage', storagePromise],
       ['battery', batteryPromise],
       ['network', Promise.resolve(networkParts)],
-      ['misc', Promise.resolve(miscParts)]
+      ['misc', Promise.resolve(miscParts)],
+      // Hardver profil: ezeket a szerver külön pontozza, hogy másik
+      // böngésző eltérő canvas/audio/UA/hanglista jelei ne vétózzák.
+      ['hwScreen', Promise.resolve(hwScreenParts)],
+      ['hwGpu', Promise.resolve(normalizeGpuText(d.gpu))],
+      ['hwGpuVendor', Promise.resolve(hardwareGpuVendorSignal(d))],
+      ['hwGpuCaps', Promise.resolve(hardwareGpuCapsSignal())],
+      ['hwFonts', fontsPromise],
+      ['hwLocale', Promise.resolve(hwLocaleParts)],
+      ['hwCores', Promise.resolve(hwCoresParts)],
+      ['hwMemory', Promise.resolve(hwMemoryParts)],
+      ['hwPlatform', Promise.resolve(hardwarePlatformSignal())],
+      ['hwModel', Promise.resolve(hardwareModelSignal(d))],
+      ['hwDisplay', Promise.resolve(hardwareDisplaySignal())],
+      ['hwInput', Promise.resolve(hwInputParts)],
+      ['hwMedia', mediaPromise]
     ];
     // Minden jel időkorláttal, párhuzamosan: lassú jel (hanglista,
     // média, akku, tároló) nem késlelteti a blokkolást, legfeljebb

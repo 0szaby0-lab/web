@@ -186,9 +186,210 @@ function withTimeout(promise, ms, label) {
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
+
+// ==========================================
+// ESZKÖZ INFORMÁCIÓ A NAPLÓKHOZ
+// Szerver oldalon a User-Agent fejlécből (eszköz típusa, rendszer,
+// böngésző), kliens oldalon a heartbeat script által küldött adatokból
+// (modell, GPU, RAM, képernyő, nyelv, időzóna, hálózat stb.).
+// A kliens adat IP alapján gyorsítótárazódik, és a látogató/VPN/tiltás
+// naplókba kerül, ha ismert. Csak ismert mezők szerepelnek a naplóban.
+// ==========================================
+const deviceInfoCache = new Map(); // ip -> { userAgent, client, expires }
+
+function parseUserAgent(ua) {
+  const text = String(ua || '');
+  if (!text) return { device: null, os: null, browser: null };
+  const lower = text.toLowerCase();
+
+  // Böngésző (a sorrend számít: Edge/Samsung/Opera UA-ja Chrome-ot is tartalmaz)
+  let browser = null;
+  const browserPatterns = [
+    ['Samsung Internet', /SamsungBrowser\/([\d.]+)/],
+    ['Edge', /(?:Edg|EdgA|EdgiOS)\/([\d.]+)/],
+    ['Opera', /(?:OPR|OPiOS)\/([\d.]+)/],
+    ['Chrome', /(?:Chrome|CriOS)\/([\d.]+)/],
+    ['Firefox', /(?:Firefox|FxiOS)\/([\d.]+)/],
+    ['Safari', /Version\/([\d.]+).*Safari\//],
+    ['Internet Explorer', /(?:MSIE |Trident\/.*rv:)([\d.]+)/]
+  ];
+  for (const [name, re] of browserPatterns) {
+    const m = text.match(re);
+    if (m) { browser = `${name} ${m[1].split('.')[0]}`; break; }
+  }
+  if (!browser && /safari\//i.test(text)) browser = 'Safari';
+
+  // Operációs rendszer és verzió
+  let os = null;
+  let m;
+  if ((m = text.match(/Android[ /]([\d.]+)/))) os = `Android ${m[1]}`;
+  else if (/android/i.test(text)) os = 'Android';
+  else if ((m = text.match(/(?:iPhone|iPad|iPod).*OS ([\d_]+)/))) {
+    os = `iOS ${m[1].replace(/_/g, '.')}`;
+  } else if (/iphone|ipad|ipod/i.test(text)) os = 'iOS';
+  else if ((m = text.match(/Windows NT ([\d.]+)/))) {
+    // NT 10.0 = Windows 10 és 11 is lehet, UA-ból nem különböztethető meg.
+    os = m[1] === '10.0' ? 'Windows 10/11'
+      : m[1] === '6.3' ? 'Windows 8.1'
+      : m[1] === '6.2' ? 'Windows 8'
+      : m[1] === '6.1' ? 'Windows 7'
+      : `Windows (NT ${m[1]})`;
+  } else if ((m = text.match(/Mac OS X ([\d_]+)/))) {
+    os = `macOS ${m[1].replace(/_/g, '.')}`;
+  } else if (/cros/i.test(text)) os = 'ChromeOS';
+  else if (/linux/i.test(text)) os = 'Linux';
+
+  // Eszköz típusa
+  let device = null;
+  if (/ipad|tablet|playbook|silk/i.test(text) ||
+      (/android/i.test(text) && !/mobile/i.test(text))) {
+    device = 'Tablet';
+  } else if (/mobile|iphone|ipod|android|windows phone/i.test(text)) {
+    device = 'Telefon';
+  } else if (/windows|macintosh|mac os x|linux|cros/i.test(text)) {
+    device = 'PC';
+  }
+  return { device, os, browser };
+}
+
+// Kliens által küldött szöveg tisztítása: hossz-korlát, vezérlő és
+// Discord-formázó karakterek kiszűrése (az adat nem megbízható).
+function cleanDeviceText(value, maxLen = 80) {
+  if (typeof value !== 'string' && typeof value !== 'number') return null;
+  const text = String(value).replace(/[\u0000-\u001f\u007f`*_~|\\<>]/g, ' ')
+    .replace(/\s+/g, ' ').trim().slice(0, maxLen);
+  return text || null;
+}
+
+function cleanDeviceNumber(value, min, max) {
+  const n = typeof value === 'number' ? value : parseFloat(value);
+  if (!Number.isFinite(n) || n < min || n > max) return null;
+  return n;
+}
+
+// A heartbeat által küldött eszköz adat ellenőrzése/korlátozása.
+function sanitizeClientDevice(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const out = {};
+  const textFields = {
+    model: 60, platform: 40, platformVersion: 30, architecture: 30,
+    bitness: 10, uaFullVersion: 30, gpu: 100, gpuVendor: 60,
+    language: 40, languages: 120, timezone: 60, orientation: 30,
+    networkType: 20, navigatorPlatform: 40
+  };
+  for (const [key, maxLen] of Object.entries(textFields)) {
+    const v = cleanDeviceText(raw[key], maxLen);
+    if (v) out[key] = v;
+  }
+  if (Array.isArray(raw.fullVersionList)) {
+    const list = raw.fullVersionList.slice(0, 8)
+      .map(e => e && typeof e === 'object'
+        ? [cleanDeviceText(e.brand, 40), cleanDeviceText(e.version, 30)]
+            .filter(Boolean).join(' ')
+        : cleanDeviceText(e, 60))
+      .filter(Boolean);
+    if (list.length) out.fullVersionList = list.join(', ').slice(0, 200);
+  }
+  const numFields = {
+    screenWidth: [1, 20000], screenHeight: [1, 20000],
+    availWidth: [1, 20000], availHeight: [1, 20000],
+    pixelRatio: [0.1, 10], colorDepth: [1, 64],
+    deviceMemory: [0.1, 1024], cpuCores: [1, 512],
+    maxTouchPoints: [0, 100],
+    downlink: [0, 100000], rtt: [0, 60000]
+  };
+  for (const [key, [min, max]] of Object.entries(numFields)) {
+    const v = cleanDeviceNumber(raw[key], min, max);
+    if (v !== null) out[key] = v;
+  }
+  if (typeof raw.touch === 'boolean') out.touch = raw.touch;
+  if (typeof raw.mobile === 'boolean') out.mobile = raw.mobile;
+  if (typeof raw.saveData === 'boolean') out.saveData = raw.saveData;
+  return Object.keys(out).length ? out : null;
+}
+
+// Eszköz adat gyorsítótárazása IP alapján (UA és/vagy kliens adat).
+function rememberDeviceInfo(ip, userAgent, clientDevice) {
+  if (!ip) return;
+  const prev = deviceInfoCache.get(ip) || {};
+  const client = sanitizeClientDevice(clientDevice);
+  deviceInfoCache.set(ip, {
+    userAgent: userAgent ? String(userAgent).slice(0, 500) : prev.userAgent,
+    client: client ? { ...(prev.client || {}), ...client } : prev.client,
+    expires: Date.now() + IP_CACHE_MS
+  });
+}
+
+function getDeviceInfo(ip) {
+  const entry = deviceInfoCache.get(ip);
+  if (entry && Date.now() < entry.expires) return entry;
+  if (entry) deviceInfoCache.delete(ip);
+  return null;
+}
+
+// Napló sorok az eszközről (csak ismert mezők). A userAgent paraméter
+// felülírja a gyorsítótárazottat, ha az aktuális kérésből ismert.
+function formatDeviceData(ip, userAgent) {
+  const cached = ip ? getDeviceInfo(ip) : null;
+  const ua = userAgent || (cached && cached.userAgent) || '';
+  const parsed = parseUserAgent(ua);
+  const c = (cached && cached.client) || {};
+  const lines = [];
+  const add = (label, value) => {
+    if (value !== undefined && value !== null && value !== '') {
+      lines.push(`**${label}:** ${value}`);
+    }
+  };
+  add('Eszköz', parsed.device ||
+    (c.mobile === true ? 'Telefon' : c.mobile === false ? 'PC' : null));
+  add('Modell', c.model);
+  add('Rendszer', parsed.os ||
+    (c.platform ? c.platform + (c.platformVersion ? ` ${c.platformVersion}` : '') : null));
+  if (parsed.os && c.platformVersion && !parsed.os.includes(c.platformVersion)) {
+    add('Rendszer verzió (Client Hints)', c.platformVersion);
+  }
+  add('Architektúra', c.architecture
+    ? c.architecture + (c.bitness ? ` (${c.bitness} bit)` : '') : null);
+  add('Böngésző', parsed.browser);
+  add('Böngésző teljes verzió', c.uaFullVersion || c.fullVersionList);
+  add('GPU', c.gpu);
+  if (c.gpuVendor && c.gpu && !c.gpu.includes(c.gpuVendor)) {
+    add('GPU gyártó', c.gpuVendor);
+  }
+  add('RAM', c.deviceMemory ? `${c.deviceMemory} GB` : null);
+  add('CPU magok', c.cpuCores);
+  if (c.screenWidth && c.screenHeight) {
+    add('Képernyő', `${Math.round(c.screenWidth)}×${Math.round(c.screenHeight)}` +
+      (c.pixelRatio ? ` (pixelarány: ${c.pixelRatio})` : '') +
+      (c.colorDepth ? `, ${Math.round(c.colorDepth)} bit színmélység` : ''));
+  }
+  if (c.availWidth && c.availHeight &&
+      (c.availWidth !== c.screenWidth || c.availHeight !== c.screenHeight)) {
+    add('Elérhető képernyő', `${Math.round(c.availWidth)}×${Math.round(c.availHeight)}`);
+  }
+  add('Tájolás', c.orientation);
+  const touch = typeof c.touch === 'boolean' ? c.touch
+    : (typeof c.maxTouchPoints === 'number' ? c.maxTouchPoints > 0 : null);
+  add('Érintőképernyő', touch === null ? null
+    : touch ? `igen${c.maxTouchPoints ? ` (${Math.round(c.maxTouchPoints)} pont)` : ''}` : 'nem');
+  if (c.networkType || c.downlink || c.rtt !== undefined || c.saveData) {
+    const parts = [];
+    if (c.networkType) parts.push(c.networkType);
+    if (c.downlink) parts.push(`letöltés kb. ${c.downlink} Mbps`);
+    if (c.rtt !== undefined) parts.push(`késleltetés kb. ${Math.round(c.rtt)} ms`);
+    if (c.saveData) parts.push('adattakarékos mód');
+    add('Hálózat', parts.join(', '));
+  }
+  add('Nyelv', c.language);
+  if (c.languages && c.languages !== c.language) add('Nyelvek', c.languages);
+  add('Időzóna (eszköz)', c.timezone);
+  add('Platform', c.navigatorPlatform);
+  return lines.length ? lines.join('\n') + '\n' : '';
+}
+
 // Tiltási esemény naplózása külön szobába (C_BAN_WEBHOOK).
 // Geo adatot csak gyorsítótárból veszünk, hogy ne égessük az API limitet.
-async function notifyBan({ ip, action = 'ban', reason, duration, geo, page, extra }) {
+async function notifyBan({ ip, action = 'ban', reason, duration, geo, page, extra, userAgent }) {
   if (!ip) return;
   const cachedGeo = geo || (typeof getCachedIpInfo === 'function'
     ? (getCachedIpInfo(ip) || {}).geo : null);
@@ -205,6 +406,8 @@ async function notifyBan({ ip, action = 'ban', reason, duration, geo, page, extr
     if (cachedGeo.isp) lines.push(`**Szolgáltató:** ${cachedGeo.isp}`);
   }
   if (page) lines.push(`**Oldal:** ${page}`);
+  const deviceText = formatDeviceData(ip, userAgent).trimEnd();
+  if (deviceText) lines.push(deviceText);
   await postWebhook(BAN_WEBHOOK, {
     username: 'Tiltás Naplózó',
     embeds: [{
@@ -1273,6 +1476,7 @@ setInterval(() => {
   const now = Date.now();
   for (const [ip, until] of bannedIPs) if (now > until) bannedIPs.delete(ip);
   for (const [ip, entry] of ipInfoCache) if (now > entry.expires) ipInfoCache.delete(ip);
+  for (const [ip, entry] of deviceInfoCache) if (now > entry.expires) deviceInfoCache.delete(ip);
 }, 60 * 60 * 1000).unref?.();
 
 // Végleges tiltások fájlban (DATA_DIR/banned-permanent-ips.json)
@@ -1454,7 +1658,8 @@ async function notifyVpn(ip, fullUrl, info, options = {}) {
           ? `**Tiltás:** ${options.banDuration} (az IP 48 órára tiltva)\n`
           : '') +
         (info.vpnProvider ? `**Észlelte:** ${info.vpnProvider}\n` : '') +
-        formatGeoData(info.geo, null, ip),
+        formatGeoData(info.geo, null, ip) +
+        formatDeviceData(ip, options.userAgent),
       color: 0xff0000
     }]
   });
@@ -1477,18 +1682,19 @@ async function notifyVpnOnce(ip, fullUrl, info, options = {}) {
 // Heartbeat VPN észlelés következménye: 48 órás tiltás + VPN napló +
 // tiltás napló. Tiltás alatt ismételt próbálkozás nem hosszabbít és nem
 // küld újabb naplókat (a presence végpont tiltás-ágán tér vissza).
-async function applyHeartbeatVpnBan(ip, fullUrl, info) {
+async function applyHeartbeatVpnBan(ip, fullUrl, info, userAgent) {
   if (isIpBanned(ip) || permanentBannedIPs.has(ip)) return false;
   banIp(ip, VPN_HEARTBEAT_BAN_MS);
   console.log(`⛔ 48 órás tiltás (VPN bekapcsolása az oldal használata közben): ${ip}`);
   await notifyVpnOnce(ip, fullUrl, info,
-    { duringUse: true, banDuration: '48 óra' });
+    { duringUse: true, banDuration: '48 óra', userAgent });
   await notifyBan({
     ip,
     reason: 'VPN bekapcsolása az oldal használata közben',
     duration: '48 óra',
     geo: info.geo,
-    page: fullUrl
+    page: fullUrl,
+    userAgent
   });
   return true;
 }
@@ -1498,10 +1704,17 @@ async function applyHeartbeatVpnBan(ip, fullUrl, info) {
 // VPN-t (IP váltás). Az ellenőrzés gyorsítótárazott (ip-api elsődleges),
 // ezért nem spammeli a Discordot és nem égeti az észlelési limitet.
 // IP váltás önmagában, VPN nélkül nem tilt.
-app.get('/api/presence', asyncHandler(async (req, res) => {
+async function handlePresence(req, res) {
   res.setHeader('Cache-Control', 'no-store');
   const ip = getClientIp(req);
-  const rawPage = typeof req.query.page === 'string' ? req.query.page : '/';
+  const userAgent = req.headers['user-agent'] || '';
+  // Kliens eszköz adat (modell, GPU, képernyő stb.) gyorsítótárazása,
+  // hogy a naplókba bekerüljön. POST törzsben vagy GET paraméterként jöhet.
+  const clientDevice = (req.body && typeof req.body === 'object' && req.body.device)
+    ? req.body.device : req.query;
+  rememberDeviceInfo(ip, userAgent, clientDevice);
+  const rawPage = typeof req.query.page === 'string' ? req.query.page
+    : (req.body && typeof req.body.page === 'string' ? req.body.page : '/');
   const page = (rawPage.startsWith('/') && !rawPage.startsWith('//'))
     ? rawPage.slice(0, 200) : '/';
   const fullUrl = `${req.protocol}://${req.get('host')}${page}`;
@@ -1549,7 +1762,7 @@ app.get('/api/presence', asyncHandler(async (req, res) => {
         `ellenőrzés háttérben folytatódik: ${ip}`);
       ipInfoPromise.then(async done => {
         if (done && done.vpn && !done.fromCache) {
-          await applyHeartbeatVpnBan(ip, fullUrl, done);
+          await applyHeartbeatVpnBan(ip, fullUrl, done, userAgent);
         }
       }).catch(err => console.error('Heartbeat háttér hiba:', err.message));
       return res.json({ ok: true, banned: false, pending: true });
@@ -1560,7 +1773,7 @@ app.get('/api/presence', asyncHandler(async (req, res) => {
 
   if (info && info.vpn) {
     try {
-      await applyHeartbeatVpnBan(ip, fullUrl, info);
+      await applyHeartbeatVpnBan(ip, fullUrl, info, userAgent);
     } catch (e) {
       console.error('VPN napló küldési hiba:', e.message);
     }
@@ -1570,7 +1783,9 @@ app.get('/api/presence', asyncHandler(async (req, res) => {
     });
   }
   return res.json({ ok: true, banned: false });
-}));
+}
+app.get('/api/presence', asyncHandler(handlePresence));
+app.post('/api/presence', express.json({ limit: '16kb' }), asyncHandler(handlePresence));
 
 // HTML oldalak: ismert IP-nél azonnali kiszolgálás. Ismeretlen IP-nél
 // megvárjuk a geo/VPN ellenőrzést VPN_CHECK_TIMEOUT_MS ideig, hogy VPN
@@ -1598,6 +1813,8 @@ app.use(async (req, res, next) => {
   if (!servesHtml) return next();
 
   const ip = getClientIp(req);
+  const userAgent = req.headers['user-agent'] || '';
+  rememberDeviceInfo(ip, userAgent, null);
   const fullUrl = `${req.protocol}://${req.get('host')}${req.originalUrl}`;
   console.log(`👀 HTML látogatás: ${req.method} ${req.path} IP: ${ip || 'ismeretlen'}`);
 
@@ -1639,7 +1856,7 @@ app.use(async (req, res, next) => {
         // (VPN esetén VPN napló, különben látogató napló).
         console.warn(`⏱️ VPN előellenőrzés időtúllépés (${VPN_CHECK_TIMEOUT_MS} ms), ` +
           `oldal beengedve, ellenőrzés háttérben folytatódik: ${ip}`);
-        processVisitor(ip, fullUrl, visitor, null, ipInfoPromise).catch(err =>
+        processVisitor(ip, fullUrl, visitor, null, ipInfoPromise, userAgent).catch(err =>
           console.error('Látogató feldolgozási hiba:', err.message));
         return next();
       }
@@ -1652,7 +1869,7 @@ app.use(async (req, res, next) => {
       visitor.city = (info.geo && info.geo.city) || null;
       visitor.vpn = true;
       try {
-        await notifyVpn(ip, fullUrl, info);
+        await notifyVpn(ip, fullUrl, info, { userAgent });
       } catch (e) {
         console.error('VPN napló küldési hiba:', e.message);
       }
@@ -1660,19 +1877,19 @@ app.use(async (req, res, next) => {
     }
     // Nem VPN: az oldal megy, a látogató napló a már lekérdezett
     // adatokkal készül (nincs dupla lekérdezés, nincs dupla napló).
-    processVisitor(ip, fullUrl, visitor, info).catch(e =>
+    processVisitor(ip, fullUrl, visitor, info, null, userAgent).catch(e =>
       console.error('Látogató feldolgozási hiba:', e.message));
     return next();
   }
 
   // Ismert IP / saját / fehérlistás / privát: azonnali kiszolgálás,
   // a naplózás háttérben fut.
-  processVisitor(ip, fullUrl, visitor).catch(e =>
+  processVisitor(ip, fullUrl, visitor, null, null, userAgent).catch(e =>
     console.error('Látogató feldolgozási hiba:', e.message));
   next();
 });
 
-async function processVisitor(ip, fullUrl, visitor, precheckedInfo = null, existingPromise = null) {
+async function processVisitor(ip, fullUrl, visitor, precheckedInfo = null, existingPromise = null, userAgent = '') {
   if (MY_IPS.includes(ip)) {
     visitor.country = 'Saját';
     console.log(`🔕 Látogató napló kihagyva (saját IP, H_MY_IP): ${ip}`);
@@ -1721,13 +1938,14 @@ async function processVisitor(ip, fullUrl, visitor, precheckedInfo = null, exist
   }
 
   if (info.vpn) {
-    await notifyVpn(ip, fullUrl, info);
+    await notifyVpn(ip, fullUrl, info, { userAgent });
   } else {
     await postWebhook(MAIN_WEBHOOK, {
       username: 'Látogató Naplózó',
       embeds: [{
         title: 'Új látogató (HTML)',
         description: EGYEDI_UZENET + `\n\n**Oldal:** ${fullUrl}\n` + formatGeoData(info.geo, null, ip) +
+          formatDeviceData(ip, userAgent) +
           (info.timedOut
             ? '\n\n⏱️ **Geo lekérdezés időtúllépés:** a proxyk lassúak voltak, ' +
               'ezért ez a napló geo adat nélkül ment ki. A lekérdezés háttérben ' +
@@ -1878,7 +2096,8 @@ app.post('/api/biztonsagi-naplo-v1', express.json(), asyncHandler(async (req, re
         ip,
         reason: '🚨 Külső támadás blokkolva (rossz eredetű API kérés)',
         duration: '24 óra',
-        extra: `**Honnan:** ${from}`
+        extra: `**Honnan:** ${from}`,
+        userAgent: req.headers['user-agent'] || ''
       });
     } else {
       await postWebhook(REPORT_WEBHOOK || ALERT_WEBHOOK, {
@@ -1915,7 +2134,8 @@ app.post('/api/biztonsagi-naplo-v1', express.json(), asyncHandler(async (req, re
         duration: 'Végleges (örök ban)',
         geo: info.geo,
         page,
-        extra: `**Küldött üzenet:** "${reason}"`
+        extra: `**Küldött üzenet:** "${reason}"`,
+        userAgent: req.headers['user-agent'] || ''
       });
     }
     return res.status(403).json({ error: 'PERMANENTLY_BANNED', message: 'Manipulált kérés észlelve. Véglegesen ki lettél tiltva.' });
@@ -1931,7 +2151,8 @@ app.post('/api/biztonsagi-naplo-v1', express.json(), asyncHandler(async (req, re
       reason: `Sok rossz kombináció (${count}/${MAX_BAD_ATTEMPTS}) — utolsó: ${reason || 'Ismeretlen'}`,
       duration: '24 óra',
       geo: info.geo,
-      page
+      page,
+      userAgent: req.headers['user-agent'] || ''
     });
   } else {
     // Még nem tiltás: figyelmeztetés marad a riasztások szobában.
@@ -2018,6 +2239,7 @@ module.exports = {
   GEO_PROVIDERS, testProxy, isProxyExhausted, selectFastProxies,
   refreshProxyPool, getIpInfo, formatGeoData, enrichGeoData, fetchVpn,
   countryFlagEmoji, timezoneOffsetMinutes, ensureProxyRefill,
+  parseUserAgent, formatDeviceData, sanitizeClientDevice, rememberDeviceInfo,
   PROXY_REFRESH_MS, VPN_CHECK_TIMEOUT_MS, getNextProxyRefreshAt, proxyStatusInfoLines, logProxyStatus,
   _setVpnFetcherForTest(fn) { vpnFetcher = fn || fetchVpn; },
   _setProxyTesterForTest(fn) { proxyTester = fn || testProxy; },
@@ -2033,6 +2255,7 @@ module.exports = {
   _setProxyAutoRefillForTest(on) { proxyAutoRefillEnabled = !!on; },
   _clearIpInfoCacheForTest() {
     ipInfoCache.clear(); ipInfoInFlight.clear(); vpnNotifiedIps.clear();
+    deviceInfoCache.clear();
   },
   _getIpInfoCacheEntryForTest(ip) { return ipInfoCache.get(ip) || null; },
   _setProxyRefreshTimesForTest({ last = null, next = null, refillAt = null, refillReason = null } = {}) {

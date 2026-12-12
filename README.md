@@ -56,6 +56,18 @@ Express alapú weboldal szerver Discord naplózással és IP védelemmel.
   ellenőrzés gyorsítótárazott, ezért nem spammeli a Discordot és nem égeti
   az észlelési limitet; IP váltás önmagában, VPN nélkül nem tilt, saját és
   fehérlistás IP sem tiltódik.
+- **Eszköz információ a naplókban**: a látogató, VPN és tiltás naplók
+  eszköz adatokat is tartalmaznak. Szerver oldalon a User-Agent alapján:
+  eszköz típusa (telefon/tablet/PC), operációs rendszer és verzió,
+  böngésző és verzió. Kliens oldalon a heartbeat script küldi, amit a
+  böngésző enged: modell (User-Agent Client Hints, pl. SM-S918B),
+  platform és verzió, architektúra, GPU (WebGL renderer), RAM
+  (`deviceMemory`), CPU magok, érintőképernyő, képernyő felbontás és
+  pixelarány, színmélység, tájolás, hálózat (effectiveType/downlink/rtt),
+  nyelvek, időzóna. Az adat IP alapján gyorsítótárazódik; csak ismert
+  mezők szerepelnek a naplóban. Az első látogató naplóban a User-Agent
+  adatok mindig benne vannak, a kliens adatok a heartbeat után
+  gyorsítótárból kerülnek a következő naplókba.
 - **Külön Discord szobák**: a VPN napló (`B_VPN_WEBHOOK`) és minden tiltási
   esemény (`C_BAN_WEBHOOK`: rossz kombináció, külső támadás, manipulált
   üzenet, admin tiltás/feloldás) külön szobába küldhető; üresen hagyva a

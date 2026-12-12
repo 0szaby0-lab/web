@@ -1420,16 +1420,25 @@ app.use((req, res, next) => {
 // VPN napló küldése az első észleléskor. Gyorsítótárból ismert VPN IP
 // nem küld újabb naplót, csak tiltott oldalt kap. Fehérlistás IP nem
 // naplózódik VPN-ként.
-async function notifyVpn(ip, fullUrl, info) {
+async function notifyVpn(ip, fullUrl, info, options = {}) {
   if (WHITELISTED_IPS.includes(ip)) {
     console.log(`🔕 VPN napló kihagyva (fehérlistás IP, ALLOWED_VPN_IPS): ${ip}`);
     return;
   }
+  // Heartbeat észlelés: a látogató az oldal betöltése közben kapcsolta
+  // be a VPN-t, ezt a napló címe és leírása is egyértelműen jelezze.
+  const duringUse = options.duringUse === true;
   await postWebhook(VPN_WEBHOOK, {
     username: 'VPN Figyelő',
     embeds: [{
-      title: 'VPN/proxy vagy TOR!',
-      description: `**Oldal:** ${fullUrl}\n` +
+      title: duringUse
+        ? 'VPN bekapcsolva az oldal használata közben!'
+        : 'VPN/proxy vagy TOR!',
+      description: (duringUse
+        ? 'A látogató az oldal betöltése után, használat közben ' +
+          'kapcsolta be a VPN-t.\n\n'
+        : '') +
+        `**Oldal:** ${fullUrl}\n` +
         (info.vpnProvider ? `**Észlelte:** ${info.vpnProvider}\n` : '') +
         formatGeoData(info.geo, null, ip),
       color: 0xff0000
@@ -1440,14 +1449,14 @@ async function notifyVpn(ip, fullUrl, info) {
 // VPN napló IP-nként egyszer: a heartbeat párhuzamos kérései se
 // duplázzák a Discord üzenetet. A bejegyzés a gyorsítótárral együtt jár le.
 const vpnNotifiedIps = new Map(); // ip -> meddig nem naplózunk újra
-async function notifyVpnOnce(ip, fullUrl, info) {
+async function notifyVpnOnce(ip, fullUrl, info, options = {}) {
   const until = vpnNotifiedIps.get(ip) || 0;
   if (Date.now() < until) {
     console.log(`🔕 VPN napló kihagyva (már naplózva): ${ip}`);
     return false;
   }
   vpnNotifiedIps.set(ip, Date.now() + IP_CACHE_MS);
-  await notifyVpn(ip, fullUrl, info);
+  await notifyVpn(ip, fullUrl, info, options);
   return true;
 }
 
@@ -1507,7 +1516,7 @@ app.get('/api/presence', asyncHandler(async (req, res) => {
         `ellenőrzés háttérben folytatódik: ${ip}`);
       ipInfoPromise.then(async done => {
         if (done && done.vpn && !done.fromCache) {
-          await notifyVpnOnce(ip, fullUrl, done);
+          await notifyVpnOnce(ip, fullUrl, done, { duringUse: true });
         }
       }).catch(err => console.error('Heartbeat háttér hiba:', err.message));
       return res.json({ ok: true, banned: false, pending: true });
@@ -1518,7 +1527,7 @@ app.get('/api/presence', asyncHandler(async (req, res) => {
 
   if (info && info.vpn) {
     try {
-      await notifyVpnOnce(ip, fullUrl, info);
+      await notifyVpnOnce(ip, fullUrl, info, { duringUse: true });
     } catch (e) {
       console.error('VPN napló küldési hiba:', e.message);
     }

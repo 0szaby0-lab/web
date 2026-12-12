@@ -1,0 +1,553 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex,nofollow">
+  <title>SZABY | Biztonsági figyelmeztetés</title>
+  <script>
+    window.__szabyDevtoolsMode = 'warning';
+  </script>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #05070d;
+      --panel: rgba(13, 18, 32, .78);
+      --panel-border: rgba(0, 243, 255, .22);
+      --text: #f4f7ff;
+      --muted: #a9b4cc;
+      --cyan: #00f3ff;
+      --pink: #ff0055;
+      --amber: #ffb020;
+      --red: #ff3355;
+      --green: #2ee59d;
+    }
+    * { box-sizing: border-box; }
+    html, body { min-height: 100%; }
+    body {
+      margin: 0;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background:
+        radial-gradient(circle at 15% 10%, rgba(0, 243, 255, .16), transparent 34rem),
+        radial-gradient(circle at 88% 18%, rgba(255, 0, 85, .15), transparent 30rem),
+        radial-gradient(circle at 50% 110%, rgba(88, 101, 242, .18), transparent 36rem),
+        var(--bg);
+      color: var(--text);
+      overflow-x: hidden;
+    }
+    body::before {
+      content: "";
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      background-image:
+        linear-gradient(rgba(255,255,255,.035) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(255,255,255,.035) 1px, transparent 1px);
+      background-size: 44px 44px;
+      mask-image: radial-gradient(circle at center, black 20%, transparent 82%);
+    }
+    .shell {
+      position: relative;
+      min-height: 100svh;
+      display: grid;
+      place-items: center;
+      padding: 28px 18px;
+    }
+    .card {
+      position: relative;
+      width: min(880px, 100%);
+      background: linear-gradient(145deg, rgba(17, 24, 43, .88), rgba(8, 11, 22, .82));
+      border: 1px solid var(--panel-border);
+      border-radius: 28px;
+      box-shadow: 0 30px 90px rgba(0,0,0,.55), 0 0 0 1px rgba(255,255,255,.03) inset, 0 0 70px rgba(0,243,255,.08);
+      backdrop-filter: blur(18px);
+      padding: clamp(24px, 5vw, 48px);
+      overflow: hidden;
+    }
+    .card::before {
+      content: "";
+      position: absolute;
+      inset: 0 0 auto;
+      height: 3px;
+      background: linear-gradient(90deg, var(--cyan), var(--pink), var(--amber));
+    }
+    .top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 18px;
+      margin-bottom: 34px;
+    }
+    .brand {
+      font-family: Orbitron, Inter, ui-sans-serif, system-ui, sans-serif;
+      font-weight: 900;
+      letter-spacing: .22em;
+      font-size: clamp(22px, 4vw, 34px);
+    }
+    .brand span { color: var(--cyan); text-shadow: 0 0 18px rgba(0,243,255,.65); }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      border: 1px solid rgba(255,176,32,.4);
+      background: rgba(255,176,32,.1);
+      color: #ffd27a;
+      border-radius: 999px;
+      padding: 8px 13px;
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: .12em;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+    .badge::before {
+      content: "";
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--amber);
+      box-shadow: 0 0 14px var(--amber);
+      animation: pulse 1.6s infinite;
+    }
+    body[data-stage="temporary"] .badge,
+    body[data-stage="permanent"] .badge {
+      border-color: rgba(255,51,85,.45);
+      background: rgba(255,51,85,.12);
+      color: #ff9aaa;
+    }
+    body[data-stage="temporary"] .badge::before,
+    body[data-stage="permanent"] .badge::before {
+      background: var(--red);
+      box-shadow: 0 0 14px var(--red);
+    }
+    @keyframes pulse { 50% { opacity: .35; transform: scale(.82); } }
+    .hero {
+      display: grid;
+      grid-template-columns: 112px 1fr;
+      gap: 26px;
+      align-items: center;
+      margin-bottom: 30px;
+    }
+    .shield {
+      width: 112px;
+      height: 112px;
+      display: grid;
+      place-items: center;
+      border-radius: 30px;
+      background: radial-gradient(circle at 35% 25%, rgba(255,255,255,.18), transparent 42%), linear-gradient(145deg, rgba(255,0,85,.2), rgba(0,243,255,.12));
+      border: 1px solid rgba(255,255,255,.14);
+      box-shadow: 0 18px 45px rgba(0,0,0,.35), 0 0 42px rgba(255,0,85,.16);
+    }
+    .shield svg { width: 62px; height: 62px; filter: drop-shadow(0 0 14px rgba(255,0,85,.45)); }
+    h1 {
+      margin: 0 0 12px;
+      font-size: clamp(34px, 6vw, 58px);
+      line-height: 1.02;
+      letter-spacing: -.035em;
+    }
+    .lead {
+      margin: 0;
+      color: var(--muted);
+      font-size: clamp(16px, 2.4vw, 19px);
+      line-height: 1.65;
+    }
+    .lead strong { color: var(--text); }
+    .grid {
+      display: grid;
+      grid-template-columns: 1.08fr .92fr;
+      gap: 18px;
+      margin: 26px 0;
+    }
+    .box {
+      background: rgba(255,255,255,.045);
+      border: 1px solid rgba(255,255,255,.09);
+      border-radius: 20px;
+      padding: 22px;
+    }
+    .box h2 {
+      margin: 0 0 14px;
+      font-size: 13px;
+      letter-spacing: .16em;
+      text-transform: uppercase;
+      color: var(--cyan);
+    }
+    .box p, .box li { color: var(--muted); line-height: 1.65; }
+    .box p { margin: 0; }
+    .box ul { margin: 0; padding-left: 20px; }
+    .box li + li { margin-top: 8px; }
+    .count-line {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 16px;
+      margin-bottom: 16px;
+    }
+    .count {
+      font-size: 42px;
+      font-weight: 900;
+      letter-spacing: -.04em;
+    }
+    .count small { color: var(--muted); font-size: 20px; }
+    .stage-label { color: var(--muted); font-size: 13px; text-align: right; }
+    .stage-row { margin-top: 16px; }
+    .stage-row:first-of-type { margin-top: 0; }
+    .stage-head {
+      display: flex;
+      justify-content: space-between;
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: .08em;
+      text-transform: uppercase;
+      margin-bottom: 8px;
+    }
+    .dots { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
+    .dot {
+      height: 10px;
+      border-radius: 999px;
+      background: rgba(255,255,255,.1);
+      border: 1px solid rgba(255,255,255,.08);
+      overflow: hidden;
+    }
+    .dot.active {
+      background: linear-gradient(90deg, var(--amber), var(--pink));
+      box-shadow: 0 0 16px rgba(255,0,85,.35);
+      border-color: transparent;
+    }
+    .stage-row.second .dot.active {
+      background: linear-gradient(90deg, var(--pink), var(--red));
+    }
+    .status-text {
+      margin-top: 18px;
+      padding: 14px 16px;
+      border-radius: 14px;
+      background: rgba(255,176,32,.09);
+      border: 1px solid rgba(255,176,32,.22);
+      color: #ffe1a1;
+      line-height: 1.55;
+      font-weight: 650;
+    }
+    body[data-stage="temporary"] .status-text,
+    body[data-stage="permanent"] .status-text {
+      background: rgba(255,51,85,.1);
+      border-color: rgba(255,51,85,.28);
+      color: #ffc2cc;
+    }
+    .countdown {
+      display: none;
+      margin-top: 18px;
+      text-align: center;
+      padding: 18px;
+      border-radius: 18px;
+      background: rgba(0,0,0,.28);
+      border: 1px solid rgba(255,255,255,.09);
+    }
+    .countdown.show { display: block; }
+    .countdown small {
+      display: block;
+      color: var(--muted);
+      letter-spacing: .14em;
+      text-transform: uppercase;
+      font-weight: 800;
+      margin-bottom: 6px;
+    }
+    .countdown strong {
+      font-variant-numeric: tabular-nums;
+      font-size: clamp(30px, 6vw, 46px);
+      letter-spacing: .04em;
+    }
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-top: 28px;
+    }
+    .button {
+      appearance: none;
+      border: 0;
+      cursor: pointer;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      min-height: 52px;
+      padding: 0 22px;
+      border-radius: 16px;
+      font-weight: 850;
+      font-size: 15px;
+      transition: transform .18s ease, opacity .18s ease, box-shadow .18s ease;
+    }
+    .button.primary {
+      color: #031018;
+      background: linear-gradient(90deg, var(--cyan), #7df9ff);
+      box-shadow: 0 14px 34px rgba(0,243,255,.22);
+    }
+    .button.secondary {
+      color: var(--text);
+      background: rgba(255,255,255,.07);
+      border: 1px solid rgba(255,255,255,.13);
+    }
+    .button:hover { transform: translateY(-1px); }
+    .button.disabled {
+      pointer-events: none;
+      opacity: .42;
+      filter: grayscale(.35);
+      box-shadow: none;
+    }
+    .fineprint {
+      margin: 22px 0 0;
+      color: #7f8ba3;
+      font-size: 13px;
+      line-height: 1.6;
+    }
+    @media (max-width: 720px) {
+      .shell { padding: 14px; }
+      .card { border-radius: 24px; }
+      .top { align-items: flex-start; flex-direction: column; margin-bottom: 26px; }
+      .hero { grid-template-columns: 1fr; gap: 18px; }
+      .shield { width: 86px; height: 86px; border-radius: 24px; }
+      .shield svg { width: 48px; height: 48px; }
+      .grid { grid-template-columns: 1fr; }
+      .actions .button { width: 100%; }
+    }
+  </style>
+</head>
+<body data-stage="warning">
+  <main class="shell">
+    <section class="card" aria-labelledby="page-title">
+      <div class="top">
+        <div class="brand">SZA<span>BY</span></div>
+        <div class="badge" id="stage-badge">Biztonsági figyelmeztetés</div>
+      </div>
+
+      <div class="hero">
+        <div class="shield" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" role="img">
+            <path d="M12 2.5 20 5.4v5.7c0 5.1-3.4 8.7-8 10.4C7.4 19.8 4 16.2 4 11.1V5.4L12 2.5Z" fill="rgba(255,0,85,.16)" stroke="#ff4d6d" stroke-width="1.5"/>
+            <path d="M12 7.2v5.1" stroke="#fff" stroke-width="2" stroke-linecap="round"/>
+            <circle cx="12" cy="16.2" r="1.25" fill="#fff"/>
+          </svg>
+        </div>
+        <div>
+          <h1 id="page-title">DevTools használata észlelve</h1>
+          <p class="lead" id="lead-text">
+            A rendszer észlelte, hogy ehhez az oldalhoz <strong>fejlesztői eszközök (DevTools)</strong>
+            csatlakoznak. Ezért a belépést megállítottuk, és ez a próbálkozás rögzítésre került.
+          </p>
+        </div>
+      </div>
+
+      <div class="grid">
+        <div class="box">
+          <h2>Mi történt?</h2>
+          <ul>
+            <li>A DevTools-szal az oldal kódja, fájljai és működése vizsgálható vagy másolható.</li>
+            <li>Ez ezen a weboldalon biztonsági okokból <strong>tilos</strong>.</li>
+            <li>A próbálkozás az IP-címedhez, az eszközödhöz és a munkamenetedhez kötődik.</li>
+            <li>IP- vagy internetváltással a számláló nem feltétlenül indul újra.</li>
+          </ul>
+        </div>
+
+        <div class="box" aria-live="polite">
+          <h2>Próbálkozások állása</h2>
+          <div class="count-line">
+            <div class="count"><span id="attempt-count">–</span><small>/10</small></div>
+            <div class="stage-label" id="phase-label">Állapot betöltése…</div>
+          </div>
+
+          <div class="stage-row">
+            <div class="stage-head"><span>1. szakasz</span><span>5. után 24 órás tiltás</span></div>
+            <div class="dots" id="dots-first">
+              <span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="dot"></span>
+            </div>
+          </div>
+          <div class="stage-row second">
+            <div class="stage-head"><span>2. szakasz</span><span>10. után végleges tiltás</span></div>
+            <div class="dots" id="dots-second">
+              <span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="dot"></span>
+            </div>
+          </div>
+
+          <div class="status-text" id="status-text">Az állapot ellenőrzése folyamatban van…</div>
+          <div class="countdown" id="countdown-box">
+            <small>Hátralévő tiltási idő</small>
+            <strong id="countdown">--:--:--</strong>
+          </div>
+        </div>
+      </div>
+
+      <div class="actions">
+        <a class="button primary disabled" id="return-button" href="/" aria-disabled="true">
+          Bezártam a DevTools-t – vissza a főoldalra
+        </a>
+        <button class="button secondary" id="refresh-button" type="button">Állapot frissítése</button>
+      </div>
+
+      <p class="fineprint">
+        Ha a DevTools továbbra is nyitva van, a főoldal újabb próbálkozást rögzíthet.
+        Ezen az oldalon történő újratöltés nyitott DevTools mellett szintén újabb
+        próbálkozásnak számít. Téves észlelés esetén az admin felületen a számláló
+        és a tiltás feloldható.
+      </p>
+    </section>
+  </main>
+
+  <script>
+    (function () {
+      var currentStatus = null;
+      var countdownTimer = null;
+
+      function storedId(key) {
+        try {
+          var value = window.localStorage.getItem(key);
+          return /^[A-Za-z0-9_-]{32,128}$/.test(value || '') ? value : null;
+        } catch (e) {
+          return null;
+        }
+      }
+
+      function setDots(id, activeCount) {
+        var dots = document.querySelectorAll('#' + id + ' .dot');
+        dots.forEach(function (dot, index) {
+          dot.classList.toggle('active', index < activeCount);
+        });
+      }
+
+      function formatCountdown(ms) {
+        var totalSeconds = Math.max(0, Math.ceil(ms / 1000));
+        var days = Math.floor(totalSeconds / 86400);
+        var hours = Math.floor((totalSeconds % 86400) / 3600);
+        var minutes = Math.floor((totalSeconds % 3600) / 60);
+        var seconds = totalSeconds % 60;
+        function pad(value) { return String(value).padStart(2, '0'); }
+        return (days ? days + ' nap ' : '') +
+          pad(hours) + ':' + pad(minutes) + ':' + pad(seconds);
+      }
+
+      function updateCountdown() {
+        if (!currentStatus || !currentStatus.banUntil) return;
+        var remaining = new Date(currentStatus.banUntil).getTime() - Date.now();
+        document.getElementById('countdown').textContent =
+          formatCountdown(remaining);
+        if (remaining <= 0) loadStatus();
+      }
+
+      function render(status) {
+        if (!status || typeof status.count !== 'number') return;
+        currentStatus = status;
+        document.body.dataset.stage = status.stage || 'warning';
+        document.getElementById('attempt-count').textContent = status.count;
+        setDots('dots-first', Math.min(5, status.count));
+        setDots('dots-second', Math.max(0, Math.min(5, status.count - 5)));
+
+        var title = document.getElementById('page-title');
+        var badge = document.getElementById('stage-badge');
+        var phase = document.getElementById('phase-label');
+        var text = document.getElementById('status-text');
+        var button = document.getElementById('return-button');
+        var countdownBox = document.getElementById('countdown-box');
+
+        if (countdownTimer) clearInterval(countdownTimer);
+        countdownTimer = null;
+        countdownBox.classList.remove('show');
+
+        if (status.exempt) {
+          title.textContent = 'Saját vagy fehérlistás IP';
+          badge.textContent = 'Nem számított próbálkozásnak';
+          phase.textContent = 'Kivétel';
+          text.textContent = 'Ez az IP-cím kivételként szerepel, ezért a DevTools használata nem növelte a számlálót és nem okozott tiltást.';
+          button.classList.remove('disabled');
+          button.removeAttribute('aria-disabled');
+          return;
+        }
+
+        if (status.stage === 'permanent') {
+          title.textContent = 'Végleges tiltást kaptál';
+          badge.textContent = 'Végleges tiltás';
+          phase.textContent = '2. szakasz befejezve';
+          text.textContent = 'Elérted a 10 DevTools-próbálkozást. Az IP-címed és az eszközöd véglegesen tiltva van erről a weboldalról.';
+          button.classList.add('disabled');
+          button.setAttribute('aria-disabled', 'true');
+          button.textContent = 'A főoldal véglegesen nem elérhető';
+          return;
+        }
+
+        if (status.stage === 'temporary') {
+          title.textContent = status.count >= 5
+            ? '24 órás tiltást kaptál'
+            : 'Jelenleg tiltva vagy';
+          badge.textContent = 'Ideiglenes tiltás';
+          phase.textContent = status.count >= 5
+            ? '2. szakasz folyamatban'
+            : 'Aktív tiltás';
+          text.textContent = status.count >= 5
+            ? 'Az 5. DevTools-próbálkozás után 24 órás tiltás lépett életbe. ' +
+              'Végleges tiltásig még ' + status.remainingToPermanentBan +
+              ' további próbálkozás van hátra.'
+            : 'A hozzáférésed jelenleg tiltva van. A hátralévő idő lejárta után próbálkozhatsz újra a belépéssel.';
+          button.classList.add('disabled');
+          button.setAttribute('aria-disabled', 'true');
+          button.textContent = 'A főoldal a tiltás alatt nem elérhető';
+          if (status.banUntil) {
+            countdownBox.classList.add('show');
+            updateCountdown();
+            countdownTimer = setInterval(updateCountdown, 1000);
+          }
+          return;
+        }
+
+        title.textContent = status.count === 0
+          ? 'Biztonsági figyelmeztetés'
+          : 'DevTools használata észlelve';
+        badge.textContent = 'Biztonsági figyelmeztetés';
+        phase.textContent = status.phase === 1
+          ? '1. szakasz folyamatban'
+          : '2. szakasz folyamatban';
+        if (status.count === 0) {
+          text.textContent = 'Jelenleg nincs rögzített DevTools-próbálkozásod. A főoldalra DevTools nélkül léphetsz vissza.';
+        } else if (status.phase === 1) {
+          text.textContent = 'Ez figyelmeztetés. Még ' +
+            status.remainingToTemporaryBan +
+            ' próbálkozás után 24 órás IP- és eszköztiltás jár.';
+        } else {
+          text.textContent = 'A 24 órás tiltás már lejárt, de a számláló megmaradt. ' +
+            'Végleges tiltásig még ' + status.remainingToPermanentBan +
+            ' további próbálkozás van hátra.';
+        }
+        button.classList.remove('disabled');
+        button.removeAttribute('aria-disabled');
+        button.textContent = 'Bezártam a DevTools-t – vissza a főoldalra';
+      }
+
+      function loadStatus() {
+        var sessionId = storedId('szaby_session_id');
+        var deviceId = storedId('szaby_device_id');
+        var headers = {};
+        if (sessionId) headers['X-Szaby-Session'] = sessionId;
+        if (deviceId) headers['X-Szaby-Device'] = deviceId;
+        return fetch('/api/devtools-status', {
+          credentials: 'same-origin',
+          headers: headers,
+          cache: 'no-store'
+        }).then(function (response) {
+          return response.json();
+        }).then(render).catch(function () {
+          document.getElementById('status-text').textContent =
+            'Az állapotot most nem sikerült lekérdezni. Próbáld meg az állapot frissítését.';
+        });
+      }
+
+      window.__szabyDevtoolsStatus = function (status) {
+        if (status) render(status);
+        else loadStatus();
+      };
+      document.getElementById('refresh-button')
+        .addEventListener('click', loadStatus);
+      loadStatus();
+      setInterval(loadStatus, 30000);
+    })();
+  </script>
+  <script src="/devtools-guard.js?v=20261213-devtools-strikes"></script>
+</body>
+</html>

@@ -49,11 +49,19 @@
         // === INPUT VÉDELEM (valódi billentyűkombináció büntet) ===
         document.onkeydown = function(e) {
             var key = (e.key || '').toLowerCase();
-            if (
-                e.keyCode == 123 || key === 'f12' ||
-                ((e.ctrlKey || e.metaKey) && (key === 's' || key === 'u')) ||
-                ((e.ctrlKey || e.metaKey) && e.shiftKey && (key === 'i' || key === 'j' || key === 'c'))
-            ) {
+            var devtoolsKey = e.keyCode == 123 || key === 'f12' ||
+                ((e.ctrlKey || e.metaKey) && e.shiftKey &&
+                    (key === 'i' || key === 'j' || key === 'c'));
+            if (devtoolsKey) {
+                e.preventDefault();
+                if (typeof window.__szabyDevtoolsAttempt === 'function') {
+                    window.__szabyDevtoolsAttempt('key');
+                } else {
+                    window.location.replace('/biztonsagi-figyelmeztetes.html');
+                }
+                return false;
+            }
+            if ((e.ctrlKey || e.metaKey) && (key === 's' || key === 'u')) {
                 e.preventDefault();
                 stoppp('https://www.google.com');
                 return false;
@@ -64,8 +72,9 @@
         // === DEVTOOLS DETEKTOR ===
         // A saját /devtools-guard.js több független jelet mér, mobilon és
         // külön lapon csatolt DevTools esetén is. Egyetlen téves jel vagy
-        // külső CDN hiba nem irányíthat át; csak megerősített jel büntet.
-        window.__szabyDevtoolsPunish = stoppp;
+        // külső CDN hiba nem számíthat próbálkozásnak; csak megerősített
+        // jelzés kerül a szerveroldali számlálóba. 1-4: figyelmeztető
+        // oldal, 5: 24 órás tiltás, összesen 10: végleges tiltás.
 
         // === VISSZA GOMB / BFCACHE ===
         // Csak egyszer töltünk újra, hogy a szerver döntsön; hurok nincs,
@@ -76,7 +85,7 @@
             }
         });
     </script>
-    <script src="/devtools-guard.js?v=20261213-kiwi-separate-tab"></script>
+    <script src="/devtools-guard.js?v=20261213-devtools-strikes"></script>
 
     <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">

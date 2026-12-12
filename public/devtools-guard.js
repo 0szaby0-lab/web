@@ -2,10 +2,12 @@
 //
 // A böngésző nem ad hivatalos jelet arról, hogy a DevTools nyitva van,
 // ezért több, egymástól független mellékhatást mérünk és csak megerősített
-// jelzésre büntetünk. Így a külön lapon/ablakban, de ehhez az oldalhoz
-// csatolt DevTools is észlelhető mobilon (például Kiwi Browserben), miközben
-// egy sima mobilos megnyitás, a CDN hiba vagy egyetlen téves jel nem elég
-// az átirányításhoz.
+// jelzésre számolunk próbálkozást. Így a külön lapon/ablakban, de ehhez
+// az oldalhoz csatolt DevTools is észlelhető mobilon (például Kiwi
+// Browserben), miközben egy sima mobilos megnyitás, a CDN hiba vagy
+// egyetlen téves jel nem elég a próbálkozás számolásához. A szerver
+// 1-4 próbálkozásnál figyelmeztető oldalra irányít, az 5. után 24 órás,
+// összesen 10 után végleges IP+eszköz tiltást ad.
 //
 // Korlát: ha valaki kikapcsolja a breakpointokat és a böngészője a konzol
 // mellékhatásokat sem mutatja, nincs 100%-os webes észlelés.
@@ -47,8 +49,71 @@
     }
   }
   var touchDevice = isTouchDevice();
+  var warningMode = window.__szabyDevtoolsMode === 'warning';
+  var warningPath = '/biztonsagi-figyelmeztetes.html';
+  var suppressWarningLoad = false;
+  if (warningMode) {
+    try {
+      // A főoldalról átirányított első figyelmeztető-oldal betöltés nem
+      // új próbálkozás: ugyanaz a nyitott DevTools okozta. A jelölést
+      // egyszer használjuk el; újratöltés vagy újabb megnyitás már új
+      // próbálkozásnak számít.
+      suppressWarningLoad =
+        sessionStorage.getItem('szaby_devtools_redirect_guard') === '1';
+      sessionStorage.removeItem('szaby_devtools_redirect_guard');
+    } catch (e) {}
+  }
 
-  function punish() {
+  function storedId(key) {
+    try {
+      var value = window.localStorage.getItem(key);
+      return /^[A-Za-z0-9_-]{32,128}$/.test(value || '') ? value : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function makeAttemptId() {
+    var random = '';
+    try {
+      var bytes = new Uint8Array(18);
+      window.crypto.getRandomValues(bytes);
+      bytes.forEach(function (byte) {
+        random += ('0' + byte.toString(16)).slice(-2);
+      });
+    } catch (e) {
+      random = String(Date.now()) + String(Math.random()).slice(2);
+    }
+    return ('dt_' + Date.now().toString(36) + '_' + random).slice(0, 80);
+  }
+
+  function reportAttempt(source) {
+    var sessionId = storedId('szaby_session_id');
+    var deviceId = storedId('szaby_device_id');
+    var headers = { 'Content-Type': 'application/json' };
+    if (sessionId) headers['X-Szaby-Session'] = sessionId;
+    if (deviceId) headers['X-Szaby-Device'] = deviceId;
+    var request = fetch('/api/devtools-report-v1', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: headers,
+      body: JSON.stringify({
+        source: warningMode ? 'warning' : (source || 'guard'),
+        page: window.location.pathname,
+        attemptId: makeAttemptId(),
+        sessionId: sessionId,
+        deviceId: deviceId
+      })
+    }).then(function (response) {
+      return response.json().catch(function () { return null; });
+    }).catch(function () { return null; });
+    var timeout = new Promise(function (resolve) {
+      setTimeout(function () { resolve(null); }, 1800);
+    });
+    return Promise.race([request, timeout]);
+  }
+
+  function punish(source) {
     if (stopped) return;
     stopped = true;
     if (timer) clearTimeout(timer);
@@ -56,16 +121,38 @@
     try {
       if (worker) worker.terminate();
     } catch (e) {}
+
+    if (warningMode && suppressWarningLoad) return;
+
+    if (warningMode) {
+      reportAttempt(source || 'warning').then(function (status) {
+        try {
+          if (typeof window.__szabyDevtoolsStatus === 'function') {
+            window.__szabyDevtoolsStatus(status);
+          }
+        } catch (e) {}
+      });
+      return;
+    }
+
     try {
-      if (typeof window.__szabyDevtoolsPunish === 'function') {
-        window.__szabyDevtoolsPunish('https://www.google.com');
-        return;
-      }
+      sessionStorage.setItem('szaby_devtools_redirect_guard', '1');
     } catch (e) {}
-    try { sessionStorage.setItem('banned', 'true'); } catch (e) {}
     try { document.documentElement.innerHTML = ''; } catch (e) {}
-    window.location.replace('https://www.google.com');
+    try { document.documentElement.style.backgroundColor = 'black'; } catch (e) {}
+    reportAttempt(source || 'guard').then(function (status) {
+      var target = status && typeof status.redirect === 'string' &&
+        status.redirect.charAt(0) === '/'
+        ? status.redirect : warningPath;
+      window.location.replace(target);
+    });
   }
+
+  // F12 / Ctrl+Shift+I/J/C és a dokkolt méretjel ugyanazt a számlálót
+  // használja, mint a csatolt DevTools észlelése.
+  window.__szabyDevtoolsAttempt = function (source) {
+    punish(source || 'key');
+  };
 
   function pruneEvents() {
     var cutoff = Date.now() - 10000;
@@ -129,7 +216,7 @@
   }
 
   function evaluate() {
-    if (!stopped && shouldPunish()) punish();
+    if (!stopped && shouldPunish()) punish('guard');
     return stopped;
   }
 

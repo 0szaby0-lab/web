@@ -5,15 +5,15 @@ document.addEventListener("keydown", _0x57069f => {
   }
   if ((_0x57069f.ctrlKey || _0x57069f.metaKey) && _0x57069f.shiftKey && _0x57069f.key === "I") {
     _0x57069f.preventDefault();
-    reportBadActivity("Ctrl+Shift+I kombináció blokkolva (fejlesztői eszközök)");
+    if (window.__szabyDevtoolsAttempt) window.__szabyDevtoolsAttempt("key");
   }
   if ((_0x57069f.ctrlKey || _0x57069f.metaKey) && _0x57069f.shiftKey && _0x57069f.key === "J") {
     _0x57069f.preventDefault();
-    reportBadActivity("Ctrl+Shift+J kombináció blokkolva (fejlesztői konzol)");
+    if (window.__szabyDevtoolsAttempt) window.__szabyDevtoolsAttempt("key");
   }
   if (_0x57069f.key === "F12") {
     _0x57069f.preventDefault();
-    reportBadActivity("F12 gomb blokkolva (fejlesztői eszközök)");
+    if (window.__szabyDevtoolsAttempt) window.__szabyDevtoolsAttempt("key");
   }
   if ((_0x57069f.ctrlKey || _0x57069f.metaKey) && _0x57069f.key === "s") {
     _0x57069f.preventDefault();
@@ -65,9 +65,9 @@ if (isDesktop()) {
     const threshold = 160;
     if (window.outerWidth - window.innerWidth > threshold || window.outerHeight - window.innerHeight > threshold) {
       devtoolsSizeHits++;
-      // Csak tartós, három egymást követő jel büntet (zoom/oldalsáv nem).
+      // Csak tartós, három egymást követő jel számít próbálkozásnak (zoom/oldalsáv nem).
       if (devtoolsSizeHits >= 3) {
-        window.location.href = "https://www.google.com/hibaoldal.html";
+        if (window.__szabyDevtoolsAttempt) window.__szabyDevtoolsAttempt("size"); else window.location.replace("/biztonsagi-figyelmeztetes.html");
       }
     } else {
       devtoolsSizeHits = 0;

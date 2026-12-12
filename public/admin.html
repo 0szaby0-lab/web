@@ -61,6 +61,11 @@
     </div>
 
     <div class="card">
+      <h2>DevTools próbálkozások (5 = 24 órás, 10 = végleges tiltás)</h2>
+      <div id="devtoolsAttempts" class="muted">–</div>
+    </div>
+
+    <div class="card">
       <h2>Véglegesen tiltott IP-k</h2>
       <div id="bannedPermanent" class="muted">–</div>
     </div>
@@ -163,6 +168,48 @@
       container.append(table);
     }
 
+    function devtoolsTable(container, rows) {
+      container.textContent = '';
+      if (!rows.length) { container.textContent = 'Nincs rögzített DevTools próbálkozás.'; return; }
+      const table = document.createElement('table');
+      const head = document.createElement('tr');
+      head.append(el('th', 'Próbálkozás'), el('th', 'IP-k'), el('th', 'Állapot / utolsó'), el('th', ''));
+      table.append(head);
+      for (const row of rows) {
+        const tr = document.createElement('tr');
+        const state = row.permanent ? 'Végleges tiltás' :
+          row.temporaryBanUntil ? '24 órás tiltás: ' + new Date(row.temporaryBanUntil).toLocaleString() :
+          row.count >= 5 ? 'Tiltás lejárt, számláló megmaradt' : 'Figyelmeztetés';
+        tr.append(
+          el('td', row.count + '/10'),
+          el('td', (row.ips || []).join(', ')),
+          el('td', state + ' · ' + new Date(row.lastAt).toLocaleString() +
+            (row.lastPage ? ' · ' + row.lastPage : ''))
+        );
+        const td = document.createElement('td');
+        const btn = el('button', 'Nullázás + feloldás');
+        btn.className = 'small-btn';
+        btn.onclick = async () => {
+          const r = await fetch('/admin/api/unban', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              password: passwordInput.value,
+              type: 'devtools',
+              devtoolsId: row.id,
+              ip: (row.ips || [])[0] || ''
+            })
+          });
+          msg.textContent = r.ok ? '✅ DevTools számláló nullázva és tiltás feloldva.' : await r.text();
+          if (r.ok) loadStatus();
+        };
+        td.append(btn);
+        tr.append(td);
+        table.append(tr);
+      }
+      container.append(table);
+    }
+
     async function loadStatus() {
       msg.textContent = 'Betöltés...';
       const r = await fetch('/admin/api/status', {
@@ -183,6 +230,8 @@
         data.bannedPermanent.map(ip => ({ ip })), 'permanent');
       deviceTable(document.getElementById('bannedDevices'),
         data.bannedDevices || []);
+      devtoolsTable(document.getElementById('devtoolsAttempts'),
+        data.devtoolsAttempts || []);
 
       const visitorsDiv = document.getElementById('visitors');
       visitorsDiv.textContent = '';

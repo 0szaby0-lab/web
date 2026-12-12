@@ -1606,6 +1606,14 @@ const BAN_DURATION_MS = 24 * 60 * 60 * 1000;
 // Oldal használata közben bekapcsolt VPN (heartbeat észlelés): 48 órás
 // tiltás, a szokásos 24 óra duplája.
 const VPN_HEARTBEAT_BAN_MS = 48 * 60 * 60 * 1000;
+// DevTools próbálkozások: 1-4 figyelmeztető oldal, az 5. után 24 órás
+// IP+eszköz tiltás, újabb 5 (összesen 10) után végleges tiltás.
+const DEVTOOLS_WARNING_PATH = '/biztonsagi-figyelmeztetes.html';
+const DEVTOOLS_TEMP_BAN_AT = 5;
+const DEVTOOLS_PERMANENT_BAN_AT = 10;
+const DEVTOOLS_BAN_MS = BAN_DURATION_MS;
+const DEVTOOLS_BAN_REASON = 'DevTools használata (5 próbálkozás)';
+const DEVTOOLS_PERMANENT_REASON = 'DevTools használata (10 próbálkozás)';
 
 function getBanInfo(ip) {
   const entry = bannedIPs.get(ip);
@@ -1647,6 +1655,9 @@ function formatRemainingBanTime(until) {
 }
 function unbanIp(ip) {
   bannedIPs.delete(ip);
+  if (typeof clearDevtoolsAttemptsForIp === 'function') {
+    clearDevtoolsAttemptsForIp(ip);
+  }
   // IP feloldás az eszköz tiltást is oldja (és fordítva, lásd
   // unbanDevice), különben másik IP-ről továbbra is blokkolna.
   if (typeof unbanDevicesForIp === 'function') unbanDevicesForIp(ip);
@@ -2507,6 +2518,9 @@ function banPermanentIp(ip, reason = '') {
 function unbanPermanentIp(ip) {
   permanentBannedIPs.delete(ip);
   savePermanentBans();
+  if (typeof clearDevtoolsAttemptsForIp === 'function') {
+    clearDevtoolsAttemptsForIp(ip);
+  }
   unbanDevicesForIp(ip);
   if (typeof clearSessionBansForIp === 'function') {
     clearSessionBansForIp(ip);
@@ -2517,6 +2531,9 @@ function unbanDevice(key) {
   const entry = bannedDevices.get(key);
   if (!entry) return false;
   bannedDevices.delete(key);
+  if (typeof clearDevtoolsAttemptsForDevice === 'function') {
+    clearDevtoolsAttemptsForDevice(entry.deviceIdHash || key, [...entry.ips]);
+  }
   for (const ip of entry.ips) {
     bannedIPs.delete(ip);
     if (permanentBannedIPs.delete(ip)) savePermanentBans();
@@ -3050,6 +3067,463 @@ function recordBadAttempt(ip) {
 }
 
 // ==========================================
+// DEVTOOLS PRÓBÁLKOZÁSOK ÉS FOKOZATOS TILTÁS
+// 1-4: modern figyelmeztető oldal, vissza lehet lépni a főoldalra.
+// 5: 24 órás IP + eszköz/session tiltás.
+// 6-9: további megerősített próbálkozás a figyelmeztető oldalon vagy
+//      a tiltás lejárta után; a számláló nem nullázódik magától.
+// 10: végleges IP + eszköz/session tiltás.
+// A számláló IP, session-hash és eszköz-hash alapján is összekötődik,
+// így IP-váltással vagy új sessionnel nem indul újra nulláról, amíg az
+// eszköz azonosítható. Admin feloldás/nullázás törli a számlálót is.
+// A rekordok fájlba is mentődnek (best effort): Render újraindítás után
+// megmaradhatnak, de újratelepítéskor az ingyenes fájlrendszer miatt
+// elveszhetnek, ugyanúgy, mint a többi fájlba mentett adat.
+// ==========================================
+const devtoolsAttemptsFile = path.join(DATA_DIR, 'devtools-attempts.json');
+const devtoolsAttemptRecords = new Map(); // id -> record
+const devtoolsAttemptIndex = new Map(); // identity key -> record id
+
+function hashIdentityValue(value) {
+  return crypto.createHash('sha256').update(String(value)).digest('hex');
+}
+
+function devtoolsIdentity(req) {
+  const ip = getClientIp(req);
+  const session = findVisitorSession(req);
+  const cookieSessionId = parseCookies(req)[SESSION_COOKIE];
+  const sessionId = getClientSessionId(req) ||
+    (session ? session.id : null) ||
+    (validSessionId(cookieSessionId) ? cookieSessionId : null);
+  const deviceId = getDeviceId(req);
+  return {
+    ip,
+    session,
+    sessionId,
+    sessionHash: sessionId ? hashIdentityValue(sessionId) : null,
+    deviceId,
+    deviceIdHash: deviceId ? hashDeviceId(deviceId) : null,
+    exempt: !!(ip && (MY_IPS.includes(ip) || WHITELISTED_IPS.includes(ip)))
+  };
+}
+
+function devtoolsIdentityKeys(identity) {
+  const keys = [];
+  if (identity.deviceIdHash) keys.push(`device:${identity.deviceIdHash}`);
+  if (identity.sessionHash) keys.push(`session:${identity.sessionHash}`);
+  if (identity.ip) keys.push(`ip:${identity.ip}`);
+  return keys;
+}
+
+function indexDevtoolsRecord(record) {
+  for (const ip of record.ips || []) {
+    devtoolsAttemptIndex.set(`ip:${ip}`, record.id);
+  }
+  for (const hash of record.sessionHashes || []) {
+    devtoolsAttemptIndex.set(`session:${hash}`, record.id);
+  }
+  for (const hash of record.deviceIdHashes || []) {
+    devtoolsAttemptIndex.set(`device:${hash}`, record.id);
+  }
+}
+
+function saveDevtoolsAttempts() {
+  try {
+    const records = [...devtoolsAttemptRecords.values()].map(record => ({
+      id: record.id,
+      count: record.count,
+      firstAt: record.firstAt,
+      lastAt: record.lastAt,
+      lastPage: record.lastPage,
+      lastSource: record.lastSource,
+      ips: [...record.ips],
+      sessionHashes: [...record.sessionHashes],
+      deviceIdHashes: [...record.deviceIdHashes],
+      attemptIds: [...record.attemptIds].slice(-30),
+      temporaryBanUntil: record.temporaryBanUntil || 0,
+      permanent: !!record.permanent,
+      permanentAt: record.permanentAt || 0
+    }));
+    fs.writeFileSync(devtoolsAttemptsFile,
+      JSON.stringify({ records }, null, 2), 'utf8');
+  } catch (e) {
+    console.error('DevTools próbálkozások mentési hiba:', e.message);
+  }
+}
+
+function normalizeDevtoolsRecord(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const count = Math.max(0, Math.min(DEVTOOLS_PERMANENT_BAN_AT,
+    parseInt(raw.count, 10) || 0));
+  if (!count) return null;
+  return {
+    id: typeof raw.id === 'string' && /^[A-Za-z0-9_-]{8,80}$/.test(raw.id)
+      ? raw.id : crypto.randomBytes(12).toString('base64url'),
+    count,
+    firstAt: Number(raw.firstAt) || Date.now(),
+    lastAt: Number(raw.lastAt) || Date.now(),
+    lastPage: typeof raw.lastPage === 'string' ? raw.lastPage.slice(0, 200) : '',
+    lastSource: typeof raw.lastSource === 'string' ? raw.lastSource.slice(0, 40) : '',
+    ips: new Set((Array.isArray(raw.ips) ? raw.ips : [])
+      .map(normalizeIp).filter(ip => net.isIP(ip))),
+    sessionHashes: new Set((Array.isArray(raw.sessionHashes)
+      ? raw.sessionHashes : []).filter(v => /^[a-f0-9]{64}$/i.test(v))),
+    deviceIdHashes: new Set((Array.isArray(raw.deviceIdHashes)
+      ? raw.deviceIdHashes : []).filter(v => /^[a-f0-9]{64}$/i.test(v))),
+    attemptIds: new Set((Array.isArray(raw.attemptIds) ? raw.attemptIds : [])
+      .filter(v => typeof v === 'string' && /^[A-Za-z0-9_-]{16,128}$/.test(v))
+      .slice(-30)),
+    temporaryBanUntil: Number(raw.temporaryBanUntil) || 0,
+    permanent: !!raw.permanent || count >= DEVTOOLS_PERMANENT_BAN_AT,
+    permanentAt: Number(raw.permanentAt) || 0
+  };
+}
+
+try {
+  const parsed = JSON.parse(fs.readFileSync(devtoolsAttemptsFile, 'utf8'));
+  for (const raw of Array.isArray(parsed.records) ? parsed.records : []) {
+    const record = normalizeDevtoolsRecord(raw);
+    if (!record) continue;
+    devtoolsAttemptRecords.set(record.id, record);
+    indexDevtoolsRecord(record);
+    // Újraindítás után is érvényesítjük a még élő DevTools tiltást.
+    if (record.permanent) {
+      for (const ip of record.ips) permanentBannedIPs.add(ip);
+    } else if (record.temporaryBanUntil > Date.now()) {
+      for (const ip of record.ips) {
+        bannedIPs.set(ip, {
+          until: record.temporaryBanUntil,
+          reason: DEVTOOLS_BAN_REASON,
+          durationMs: DEVTOOLS_BAN_MS
+        });
+        bindSessionsForIpBan(ip, record.temporaryBanUntil,
+          DEVTOOLS_BAN_REASON, false);
+      }
+    }
+  }
+  if ([...devtoolsAttemptRecords.values()].some(r => r.permanent)) {
+    savePermanentBans();
+  }
+} catch { /* nincs még DevTools számláló fájl */ }
+
+function findDevtoolsRecord(identity) {
+  const found = [];
+  for (const key of devtoolsIdentityKeys(identity)) {
+    const id = devtoolsAttemptIndex.get(key);
+    const record = id ? devtoolsAttemptRecords.get(id) : null;
+    if (record && !found.includes(record)) found.push(record);
+  }
+  if (!found.length) return null;
+  found.sort((a, b) => b.count - a.count || b.lastAt - a.lastAt);
+  const main = found[0];
+  // Ugyanaz a látogató több rekordban is szerepelhet (pl. előbb csak IP,
+  // később eszközazonosító alapján). Összevonjuk őket; a számlálónál a
+  // nagyobb értéket tartjuk meg, hogy összevonáskor ne ugorjon hirtelen
+  // végleges tiltásba.
+  for (const other of found.slice(1)) {
+    main.firstAt = Math.min(main.firstAt, other.firstAt);
+    main.lastAt = Math.max(main.lastAt, other.lastAt);
+    main.temporaryBanUntil = Math.max(
+      main.temporaryBanUntil || 0, other.temporaryBanUntil || 0);
+    main.permanent = main.permanent || other.permanent;
+    main.permanentAt = main.permanentAt || other.permanentAt || 0;
+    for (const ip of other.ips) main.ips.add(ip);
+    for (const hash of other.sessionHashes) main.sessionHashes.add(hash);
+    for (const hash of other.deviceIdHashes) main.deviceIdHashes.add(hash);
+    for (const attemptId of other.attemptIds) main.attemptIds.add(attemptId);
+    devtoolsAttemptRecords.delete(other.id);
+  }
+  if (identity.ip) main.ips.add(identity.ip);
+  if (identity.sessionHash) main.sessionHashes.add(identity.sessionHash);
+  if (identity.deviceIdHash) main.deviceIdHashes.add(identity.deviceIdHash);
+  indexDevtoolsRecord(main);
+  return main;
+}
+
+function createDevtoolsRecord(identity) {
+  const record = {
+    id: crypto.randomBytes(12).toString('base64url'),
+    count: 0,
+    firstAt: Date.now(),
+    lastAt: Date.now(),
+    lastPage: '',
+    lastSource: '',
+    ips: new Set(identity.ip ? [identity.ip] : []),
+    sessionHashes: new Set(identity.sessionHash ? [identity.sessionHash] : []),
+    deviceIdHashes: new Set(
+      identity.deviceIdHash ? [identity.deviceIdHash] : []),
+    attemptIds: new Set(),
+    temporaryBanUntil: 0,
+    permanent: false,
+    permanentAt: 0
+  };
+  devtoolsAttemptRecords.set(record.id, record);
+  indexDevtoolsRecord(record);
+  return record;
+}
+
+function deleteDevtoolsRecord(record) {
+  if (!record) return false;
+  devtoolsAttemptRecords.delete(record.id);
+  for (const [key, id] of [...devtoolsAttemptIndex.entries()]) {
+    if (id === record.id) devtoolsAttemptIndex.delete(key);
+  }
+  saveDevtoolsAttempts();
+  return true;
+}
+
+function clearDevtoolsAttemptsForIp(ip) {
+  if (!ip) return 0;
+  let cleared = 0;
+  for (const record of [...devtoolsAttemptRecords.values()]) {
+    if (record.ips.has(ip) && deleteDevtoolsRecord(record)) cleared++;
+  }
+  return cleared;
+}
+
+function clearDevtoolsAttemptsForDevice(deviceIdHash, ips = []) {
+  let cleared = 0;
+  for (const record of [...devtoolsAttemptRecords.values()]) {
+    const sameDevice = deviceIdHash && record.deviceIdHashes.has(deviceIdHash);
+    const sameIp = (ips || []).some(ip => record.ips.has(ip));
+    if ((sameDevice || sameIp) && deleteDevtoolsRecord(record)) cleared++;
+  }
+  return cleared;
+}
+
+function resetDevtoolsAttemptsById(id) {
+  const record = devtoolsAttemptRecords.get(id);
+  if (!record) return null;
+  const ips = [...record.ips];
+  const deviceIdHashes = [...record.deviceIdHashes];
+  deleteDevtoolsRecord(record);
+  for (const ip of ips) {
+    bannedIPs.delete(ip);
+    if (permanentBannedIPs.delete(ip)) savePermanentBans();
+    if (typeof ipInfoCache !== 'undefined') ipInfoCache.delete(ip);
+    clearSessionBansForIp(ip);
+    unbanDevicesForIp(ip);
+  }
+  for (const hash of deviceIdHashes) unbanDevice(hash);
+  return { ips, deviceIdHashes };
+}
+
+function devtoolsActiveBan(identity, record) {
+  const now = Date.now();
+  if (record && (record.permanent ||
+      record.count >= DEVTOOLS_PERMANENT_BAN_AT)) {
+    return { permanent: true, until: null, reason: DEVTOOLS_PERMANENT_REASON };
+  }
+  if (identity.ip && permanentBannedIPs.has(identity.ip)) {
+    return { permanent: true, until: null, reason: 'Végleges tiltás' };
+  }
+  const sessionBan = identity.session
+    ? sessionBanInfo(identity.session.entry) : null;
+  if (sessionBan) {
+    return {
+      permanent: !!sessionBan.permanent,
+      until: sessionBan.permanent ? null : sessionBan.until,
+      reason: sessionBan.reason || 'Eszköz tiltás'
+    };
+  }
+  const deviceBan = identity.exempt ? null
+    : checkDeviceBan(identity.ip, identity.deviceId, null);
+  if (deviceBan) {
+    return {
+      permanent: !!deviceBan.entry.permanent,
+      until: deviceBan.entry.permanent ? null : deviceBan.entry.until,
+      reason: deviceBan.entry.reason || 'Eszköz tiltás'
+    };
+  }
+  const ipBan = identity.ip ? getBanInfo(identity.ip) : null;
+  if (ipBan) {
+    return { permanent: false, until: ipBan.until, reason: ipBan.reason || '' };
+  }
+  if (record && record.temporaryBanUntil > now) {
+    return {
+      permanent: false,
+      until: record.temporaryBanUntil,
+      reason: DEVTOOLS_BAN_REASON
+    };
+  }
+  return null;
+}
+
+function devtoolsStatus(identity, record, extra = {}) {
+  const count = record ? record.count : 0;
+  const activeBan = identity.exempt ? null
+    : devtoolsActiveBan(identity, record);
+  const stage = identity.exempt ? 'exempt'
+    : activeBan && activeBan.permanent ? 'permanent'
+    : activeBan ? 'temporary'
+    : 'warning';
+  return {
+    ok: true,
+    counted: !!extra.counted,
+    duplicate: !!extra.duplicate,
+    exempt: !!identity.exempt,
+    count,
+    phase: count < DEVTOOLS_TEMP_BAN_AT ? 1 : 2,
+    stage,
+    banned: !!activeBan,
+    permanent: !!(activeBan && activeBan.permanent),
+    banUntil: activeBan && activeBan.until
+      ? new Date(activeBan.until).toISOString() : null,
+    remainingMs: activeBan && activeBan.until
+      ? Math.max(0, activeBan.until - Date.now()) : 0,
+    reason: activeBan ? activeBan.reason : '',
+    remainingToTemporaryBan: Math.max(0, DEVTOOLS_TEMP_BAN_AT - count),
+    remainingToPermanentBan: Math.max(0, DEVTOOLS_PERMANENT_BAN_AT - count),
+    redirect: DEVTOOLS_WARNING_PATH
+  };
+}
+
+function applyDevtoolsBan(req, identity, record, permanent) {
+  const reason = permanent
+    ? DEVTOOLS_PERMANENT_REASON : DEVTOOLS_BAN_REASON;
+  const until = permanent ? Infinity : record.temporaryBanUntil;
+  for (const ip of record.ips) {
+    if (permanent) banPermanentIp(ip, reason);
+    else banIp(ip, Math.max(1000, until - Date.now()), reason);
+  }
+  const session = identity.session || findVisitorSession(req);
+  const fingerprint = (session && session.entry && session.entry.fingerprint) ||
+    (identity.ip && getDeviceInfo(identity.ip)
+      ? getDeviceInfo(identity.ip).fingerprint : null);
+  if (identity.deviceIdHash || fingerprint) {
+    banDevice({
+      deviceIdHash: identity.deviceIdHash,
+      fingerprint,
+      ip: identity.ip,
+      until,
+      reason,
+      permanent,
+      sessionId: identity.sessionId
+    });
+  }
+  if (session) {
+    markSessionBanned(session.entry, {
+      ip: identity.ip, until, reason, permanent
+    });
+  }
+}
+
+async function notifyDevtoolsAttempt(identity, record, status, page, source, req) {
+  const ip = identity.ip;
+  const fullPage = page
+    ? `${getPublicProtocol(req)}://${getPublicHost(req)}${page}` : '';
+  const extra = `**Próbálkozások:** ${record.count}/${DEVTOOLS_PERMANENT_BAN_AT}\n` +
+    `**Észlelés:** ${source === 'key' ? 'DevTools billentyűkombináció'
+      : source === 'size' ? 'dokkolt DevTools méretjel'
+      : 'csatolt DevTools'}`;
+  if (record.count === DEVTOOLS_TEMP_BAN_AT) {
+    await notifyBan({
+      ip,
+      title: '⛔ DevTools tiltás (5 próbálkozás)',
+      reason: DEVTOOLS_BAN_REASON,
+      duration: '24 óra',
+      page: fullPage,
+      extra,
+      userAgent: req.headers['user-agent'] || ''
+    });
+    return;
+  }
+  if (record.count >= DEVTOOLS_PERMANENT_BAN_AT) {
+    await notifyBan({
+      ip,
+      title: '⛔ DevTools végleges tiltás (10 próbálkozás)',
+      reason: DEVTOOLS_PERMANENT_REASON,
+      duration: 'Végleges (örök ban)',
+      page: fullPage,
+      extra,
+      userAgent: req.headers['user-agent'] || ''
+    });
+    return;
+  }
+  await postWebhook(ALERT_WEBHOOK, {
+    username: 'DevTools Figyelő',
+    embeds: [{
+      title: `DevTools próbálkozás (${record.count}/${DEVTOOLS_PERMANENT_BAN_AT})`,
+      description: `**IP:** ${ip}\n${extra}` +
+        (fullPage ? `\n**Oldal:** ${fullPage}` : '') +
+        (status.banned
+          ? `\n**Állapot:** tiltás alatt, végleges tiltásig még ` +
+            `${status.remainingToPermanentBan} próbálkozás`
+          : `\n**Állapot:** figyelmeztetés, 24 órás tiltásig még ` +
+            `${status.remainingToTemporaryBan} próbálkozás`) +
+        '\n' + formatDeviceData(ip, req.headers['user-agent'] || ''),
+      color: 0xffa500,
+      timestamp: new Date().toISOString()
+    }]
+  });
+}
+
+async function recordDevtoolsAttempt(req, { source, page, attemptId }) {
+  const identity = devtoolsIdentity(req);
+  if (identity.exempt) {
+    return devtoolsStatus(identity, null, { counted: false });
+  }
+  const record = findDevtoolsRecord(identity) || createDevtoolsRecord(identity);
+  if (attemptId && record.attemptIds.has(attemptId)) {
+    return devtoolsStatus(identity, record, { duplicate: true });
+  }
+  if (record.count >= DEVTOOLS_PERMANENT_BAN_AT) {
+    record.permanent = true;
+    if (attemptId) record.attemptIds.add(attemptId);
+    record.lastAt = Date.now();
+    record.lastPage = page || record.lastPage;
+    record.lastSource = source || record.lastSource;
+    applyDevtoolsBan(req, identity, record, true);
+    saveDevtoolsAttempts();
+    return devtoolsStatus(identity, record, { counted: false });
+  }
+
+  record.count = Math.min(DEVTOOLS_PERMANENT_BAN_AT, record.count + 1);
+  record.lastAt = Date.now();
+  record.lastPage = page || '';
+  record.lastSource = source || 'guard';
+  if (attemptId) {
+    record.attemptIds.add(attemptId);
+    while (record.attemptIds.size > 30) {
+      record.attemptIds.delete(record.attemptIds.values().next().value);
+    }
+  }
+  if (identity.ip) record.ips.add(identity.ip);
+  if (identity.sessionHash) record.sessionHashes.add(identity.sessionHash);
+  if (identity.deviceIdHash) record.deviceIdHashes.add(identity.deviceIdHash);
+  indexDevtoolsRecord(record);
+
+  if (record.count === DEVTOOLS_TEMP_BAN_AT) {
+    record.temporaryBanUntil = Date.now() + DEVTOOLS_BAN_MS;
+    applyDevtoolsBan(req, identity, record, false);
+  } else if (record.count >= DEVTOOLS_PERMANENT_BAN_AT) {
+    record.permanent = true;
+    record.permanentAt = Date.now();
+    applyDevtoolsBan(req, identity, record, true);
+  }
+  saveDevtoolsAttempts();
+  const status = devtoolsStatus(identity, record, { counted: true });
+  notifyDevtoolsAttempt(identity, record, status, page, source, req)
+    .catch(e => console.error('DevTools napló hiba:', e.message));
+  return status;
+}
+
+function devtoolsAdminList() {
+  return [...devtoolsAttemptRecords.values()]
+    .sort((a, b) => b.lastAt - a.lastAt)
+    .map(record => ({
+      id: record.id,
+      count: record.count,
+      ips: [...record.ips],
+      lastAt: new Date(record.lastAt).toISOString(),
+      lastPage: record.lastPage || '',
+      temporaryBanUntil: record.temporaryBanUntil > Date.now()
+        ? new Date(record.temporaryBanUntil).toISOString() : null,
+      permanent: !!record.permanent
+    }));
+}
+
+// ==========================================
 // LÁTOGATÓK + SAJÁT SZÁMLÁLÓ
 // ==========================================
 const recentVisitors = []; // { time, ip, page, country, city, vpn }
@@ -3319,15 +3793,89 @@ function sendBannedPage(res, page, ip, infoOverride) {
   return res.status(403).send('403 Forbidden');
 }
 
+// DevTools figyelmeztető/tiltó oldal és állapot. Ez az oldal tiltás
+// alatt is megnyílik, hogy elmagyarázza, mi történt, hány próbálkozásnál
+// tart a látogató, és mennyi van hátra a tiltásból.
+app.get(DEVTOOLS_WARNING_PATH, (req, res) => {
+  const identity = devtoolsIdentity(req);
+  const record = identity.exempt ? null : findDevtoolsRecord(identity);
+  const status = devtoolsStatus(identity, record);
+  const filePath = path.join(__dirname, 'public',
+    'biztonsagi-figyelmeztetes.html');
+  let html;
+  try {
+    html = fs.readFileSync(filePath, 'utf8');
+  } catch {
+    return res.status(404).send('A figyelmeztető oldal hiányzik.');
+  }
+  const bindingId = assetSessionId(req, res, true);
+  const rewritten = injectFileProtection(rewriteHtmlAssets(
+    html, '/', bindingId, getPublicHost(req)));
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+  return res.status(status.banned ? 403 : 200).send(rewritten);
+});
+
+app.get('/api/devtools-status', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  if (!isAllowedOrigin(req)) {
+    return res.status(403).json({ error: 'ACCESS_DENIED' });
+  }
+  const identity = devtoolsIdentity(req);
+  const record = identity.exempt ? null : findDevtoolsRecord(identity);
+  return res.json(devtoolsStatus(identity, record));
+});
+
+app.post('/api/devtools-report-v1', express.json({ limit: '16kb' }),
+  asyncHandler(async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!isAllowedOrigin(req)) {
+      return res.status(403).json({ error: 'ACCESS_DENIED' });
+    }
+    const source = String(req.body?.source || 'guard');
+    const page = String(req.body?.page || '');
+    const attemptId = String(req.body?.attemptId || '');
+    if (!['guard', 'key', 'size', 'warning'].includes(source) ||
+        !/^\/[A-Za-z0-9_\-./]*$/.test(page) || page.length > 200 ||
+        !/^[A-Za-z0-9_-]{16,128}$/.test(attemptId)) {
+      return res.status(400).json({ error: 'INVALID_DEVTOOLS_REPORT' });
+    }
+    const status = await recordDevtoolsAttempt(req, { source, page, attemptId });
+    return res.json(status);
+  }));
+
 // Ismert tiltott IP azonnal tiltott oldalt kap (saját/fehérlistás IP kivétel).
 // A heartbeat végpont kivétel: ott JSON tiltás-válasz megy, hogy a kliens
 // át tudjon irányítani a megfelelő tiltott oldalra.
 app.use((req, res, next) => {
   if (req.path === '/api/presence') return next();
+  // A DevTools figyelmeztető/tiltó oldalnak és állapotának tiltás alatt
+  // is elérhetőnek kell maradnia, különben nem tudná megmutatni az okot,
+  // a számlálót és a hátralévő időt. A guard scriptet továbbra is az
+  // aláírt fájlvédelem engedi csak saját oldalról betölteni.
+  if (req.path === DEVTOOLS_WARNING_PATH ||
+      req.path === '/api/devtools-status' ||
+      req.path === '/api/devtools-report-v1' ||
+      req.path === '/devtools-guard.js') return next();
   // Admin felületre tiltott eszközről is be lehessen lépni feloldáshoz.
   if (req.path === '/admin' || req.path.startsWith('/admin/')) return next();
   const ip = getClientIp(req);
   if (!MY_IPS.includes(ip) && !WHITELISTED_IPS.includes(ip)) {
+    // DevTools tiltás alatt a főoldal/egyéb HTML oldal helyett a modern
+    // figyelmeztető oldal nyílik meg az okkal és a számlálóval.
+    if ((req.method === 'GET' || req.method === 'HEAD') &&
+        String(req.headers.accept || '').includes('text/html')) {
+      const identity = devtoolsIdentity(req);
+      const record = findDevtoolsRecord(identity);
+      const status = devtoolsStatus(identity, record);
+      const banReason = status.reason || '';
+      if (status.banned && record && record.count >= DEVTOOLS_TEMP_BAN_AT &&
+          (banReason.startsWith('DevTools használata') ||
+           record.permanent || record.temporaryBanUntil > Date.now())) {
+        return res.redirect(302, DEVTOOLS_WARNING_PATH);
+      }
+    }
     const sessionBan = getSessionBanForRequest(req);
     const session = sessionBan ? sessionBan.session : findVisitorSession(req);
     const deviceId = getDeviceId(req);
@@ -4138,6 +4686,7 @@ app.post('/admin/api/status', express.json(), (req, res) => {
         fingerprint: !!entry.fingerprint,
         profileVariants: entry.variants ? entry.variants.length : 0
       })),
+    devtoolsAttempts: devtoolsAdminList(),
     visitors: recentVisitors.slice(0, 50),
     counter: counterSummary(),
     uptimeSeconds: Math.floor(process.uptime()),
@@ -4148,7 +4697,15 @@ app.post('/admin/api/status', express.json(), (req, res) => {
 app.post('/admin/api/unban', express.json(), (req, res) => {
   if (!adminAuth(req, res)) return;
   const ip = normalizeIp(req.body.ip);
-  if (req.body.type === 'device') {
+  if (req.body.type === 'devtools') {
+    const reset = resetDevtoolsAttemptsById(String(req.body.devtoolsId || ''));
+    if (!reset && ip) unbanIp(ip);
+    notifyBan({
+      ip: (reset && reset.ips[0]) || ip, action: 'unban',
+      title: '✅ DevTools számláló nullázva',
+      reason: 'Admin általi DevTools feloldás (számláló és tiltás törölve)'
+    });
+  } else if (req.body.type === 'device') {
     const key = String(req.body.deviceKey || '');
     const entry = bannedDevices.get(key);
     const ips = entry ? [...entry.ips] : [];
@@ -4296,7 +4853,8 @@ const PROTECTED_ASSET_EXTENSIONS = new Set([
 ]);
 const SENSITIVE_BASENAMES = new Set([
   'package.json', 'package-lock.json', 'server.js', 'proxies.txt',
-  'banned-permanent-ips.json', 'counter-data.json', 'render.yaml',
+  'banned-permanent-ips.json', 'counter-data.json',
+  'devtools-attempts.json', 'render.yaml',
   'readme.md', '.env.example', '.gitignore', 'fetch-media.js'
 ]);
 const SENSITIVE_EXTENSIONS = new Set([
@@ -5097,6 +5655,14 @@ module.exports = {
   bindDeviceIdentityToActiveBans, getSessionBanForRequest,
   fingerprintMatchScore, serverFingerprintComponent, hashDeviceId,
   banPermanentIp, unbanPermanentIp,
+  DEVTOOLS_WARNING_PATH, DEVTOOLS_TEMP_BAN_AT, DEVTOOLS_PERMANENT_BAN_AT,
+  devtoolsIdentity, findDevtoolsRecord, devtoolsStatus,
+  recordDevtoolsAttempt, resetDevtoolsAttemptsById, devtoolsAdminList,
+  _clearDevtoolsAttemptsForTest() {
+    devtoolsAttemptRecords.clear();
+    devtoolsAttemptIndex.clear();
+    saveDevtoolsAttempts();
+  },
   PROXY_REFRESH_MS, VPN_CHECK_TIMEOUT_MS, getNextProxyRefreshAt, proxyStatusInfoLines, logProxyStatus,
   _setVpnFetcherForTest(fn) { vpnFetcher = fn || fetchVpn; },
   _setGeoFetcherForTest(fn) { geoFetcher = fn || fetchGeo; },
@@ -5124,6 +5690,8 @@ module.exports = {
   verifyAssetToken, minifyCss, protectJavaScript, injectFileProtection,
   _clearBansForTest() {
     bannedIPs.clear(); bannedDevices.clear(); visitorSessions.clear();
+    devtoolsAttemptRecords.clear(); devtoolsAttemptIndex.clear();
+    saveDevtoolsAttempts();
     deviceInfoCache.clear(); vpnNotifiedIps.clear();
     learnedDeviceProfiles.clear();
   },

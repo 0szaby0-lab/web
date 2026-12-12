@@ -93,13 +93,22 @@ Express alapú weboldal szerver Discord naplózással és IP védelemmel.
 - **F12 / Ctrl kombináció védelem jelentése**: a böngészőoldali blokkolás
   eseményei Discordra mennek; sok próbálkozás után 24 órás tiltás jár,
   manipulált jelentésnél végleges.
-- **DevTools észlelés**: a saját `public/devtools-guard.js` mobilon is fut,
-  és a külön lapon/ablakban, de az oldalhoz csatolt DevTools-t is több
-  független jellel keresi (konzolcsapdák, konzol- és worker-időzítés,
-  debugger-megállás, asztali gépen dokkolt méret). Külső CDN-től nem függ,
-  egyetlen téves jel nem irányít át; csak megerősített jelzés büntet.
-  Korlát: kikapcsolt breakpointok és a konzol-mellékhatásokat elrejtő
-  böngésző esetén nincs 100%-os webes észlelés.
+- **DevTools észlelés és fokozatos tiltás**: a saját
+  `public/devtools-guard.js` mobilon is fut, és a külön lapon/ablakban,
+  de az oldalhoz csatolt DevTools-t is több független jellel keresi
+  (konzolcsapdák, konzol- és worker-időzítés, debugger-megállás,
+  asztali gépen dokkolt méret). Az F12 és a Ctrl+Shift+I/J/C is ugyanazt
+  a számlálót növeli. Külső CDN-től nem függ, egyetlen téves jel nem
+  számít próbálkozásnak; csak megerősített jelzés kerül a szerveroldali
+  számlálóba. **1-4 próbálkozásnál** a modern
+  `/biztonsagi-figyelmeztetes.html` oldal magyarázza el, mi történt, és
+  DevTools bezárása után vissza lehet lépni. Az **5. próbálkozás 24 órás
+  IP+eszköz tiltást** ad. További próbálkozások a figyelmeztető oldalon
+  vagy a tiltás lejárta után is számolnak; **összesen 10 után végleges
+  IP+eszköz tiltás** jár. A számláló IP, session és eszköz alapján is
+  összekötődik, admin felületen nullázható/feloldható. Korlát: kikapcsolt
+  breakpointok és a konzol-mellékhatásokat elrejtő böngésző esetén nincs
+  100%-os webes észlelés.
 - **Saját látogatószámláló**: ha nincs külső számláló beállítva, a
   `/api/counter` belső számlálót ad (összes látogatás + mai egyedi látogató).
 - **Állapot végpont**: `GET /healthz` JSON állapot uptimer szolgáltatásoknak.
@@ -165,7 +174,7 @@ Oldalak: `/` (főoldal), `/freecheats/`, `/uptimer/`, `/admin`.
 
 Fontos: az ingyenes Render szolgáltatás 15 perc tétlenség után elalszik,
 az első látogató kb. egy percet vár az ébredésre. A fájlba mentett adatok
-(végleges tiltások, számláló) újraindításkor/újratelepítéskor elveszhetnek,
+(végleges tiltások, számláló, DevTools próbálkozások) újraindításkor/újratelepítéskor elveszhetnek,
 mert az ingyenes csomag fájlrendszere nem állandó.
 
 ## Fő cím: szaby.pages.dev (Cloudflare Pages proxy)

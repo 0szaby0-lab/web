@@ -170,3 +170,39 @@ socks5://5.6.7.8:1080
 ```
 
 Ezek az automatikus listával egyesítve használódnak.
+
+## Eszköz szintű tiltás
+
+A tiltás az eszközre is vonatkozik, hogy ugyanarról az eszközről másik
+internettel/IP-ről se lehessen belépni, amíg a tiltás tart:
+
+1. **Tartós eszköz azonosító** cookie-ban és localStorage-ban (a
+   heartbeat kliens generálja, minden kérésben küldi; a szerver csak a
+   hash-ét tárolja). IP tiltáskor (48 órás közben-VPN tiltás és egyéb
+   IP tiltások) az eszköz azonosító is tiltás alá kerül ugyanarra az
+   időtartamra, végleges tiltásnál véglegesen.
+2. **Eszköz ujjlenyomat**: a kliens minden elérhető jelből
+   komponensenként hash-t küld (canvas, WebGL renderer/vendor és
+   paraméterek, audio, betűtípusok, képernyő, érintőpontok, RAM, CPU
+   magok, időzóna + eltolás, nyelvek, platform/modell, böngésző motor,
+   plugin/mime típusok, média eszközök darabszáma, tároló becslés,
+   akkumulátor, hálózat, színmélység, pixelarány, doNotTrack, cookie
+   és PDF viewer engedélyezve). Nyers ujjlenyomat adat nem kerül sem
+   tárolásra, sem Discord naplóba. Azonosító hiányában
+   (adattörlés/inkognitó) csak erős, többjeles egyezés blokkol
+   (legalább 2 magas entrópiájú jel és több további komponens
+   egyezése), a hamis pozitív minimalizálására; az akku és a hálózat
+   változékony jelei nem számítanak a küszöbbe.
+3. Másik IP-ről érkező tiltott eszköz tiltott oldalt kap hátralévő
+   idővel és okkal, a tiltás naplóba pedig „Tiltott eszköz próbált
+   belépni másik IP-ről” üzenet megy, eszköz+IP páronként egyszer.
+4. Az admin felületen látszanak a tiltott eszközök és feloldhatók;
+   az IP feloldása az eszköz tiltást is oldja és fordítva.
+5. Saját/fehérlistás IP eszköze nem kerül eszköz tiltás alá, és
+   saját/fehérlistás IP-ről nem blokkol az eszköz tiltás.
+
+Korlát őszintén: 100%-os eszközazonosítás weben nincs. Másik böngésző
+vagy eszköz, illetve alapos adattörlés eltérő jelekkel átjuthat;
+azonos típusú eszközök jelei hasonlíthatnak, ezért szigorú az
+ujjlenyomat küszöb. Az eszköz tiltások memóriában vannak, szerver
+újrainduláskor törlődnek (mint az időszakos IP tiltások).

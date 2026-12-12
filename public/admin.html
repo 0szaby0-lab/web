@@ -56,6 +56,11 @@
     </div>
 
     <div class="card">
+      <h2>Tiltott eszközök (másik IP-ről sem léphetnek be)</h2>
+      <div id="bannedDevices" class="muted">–</div>
+    </div>
+
+    <div class="card">
       <h2>Véglegesen tiltott IP-k</h2>
       <div id="bannedPermanent" class="muted">–</div>
     </div>
@@ -123,6 +128,41 @@
       container.append(table);
     }
 
+    function deviceTable(container, rows) {
+      container.textContent = '';
+      if (!rows.length) { container.textContent = 'Nincs tiltott eszköz.'; return; }
+      const table = document.createElement('table');
+      const head = document.createElement('tr');
+      head.append(el('th', 'Eszköz'), el('th', 'IP-k'), el('th', 'Lejárat / ok'), el('th', ''));
+      table.append(head);
+      for (const row of rows) {
+        const tr = document.createElement('tr');
+        tr.append(
+          el('td', row.id + (row.fingerprint ? ' + ujjlenyomat' : '')),
+          el('td', (row.ips || []).join(', ')),
+          el('td', (row.permanent ? 'Végleges' :
+            (row.until ? new Date(row.until).toLocaleString() : '')) +
+            (row.reason ? ' · ' + row.reason : ''))
+        );
+        const td = document.createElement('td');
+        const btn = el('button', 'Feloldás');
+        btn.className = 'small-btn';
+        btn.onclick = async () => {
+          const r = await fetch('/admin/api/unban', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ password: passwordInput.value, type: 'device', deviceKey: row.key })
+          });
+          msg.textContent = r.ok ? '✅ Eszköz feloldva.' : await r.text();
+          if (r.ok) loadStatus();
+        };
+        td.append(btn);
+        tr.append(td);
+        table.append(tr);
+      }
+      container.append(table);
+    }
+
     async function loadStatus() {
       msg.textContent = 'Betöltés...';
       const r = await fetch('/admin/api/status', {
@@ -141,6 +181,8 @@
       banTable(document.getElementById('banned24h'), data.banned24h, 'temp');
       banTable(document.getElementById('bannedPermanent'),
         data.bannedPermanent.map(ip => ({ ip })), 'permanent');
+      deviceTable(document.getElementById('bannedDevices'),
+        data.bannedDevices || []);
 
       const visitorsDiv = document.getElementById('visitors');
       visitorsDiv.textContent = '';

@@ -5,9 +5,11 @@
 // képernyő, nyelv, időzóna, hálózat stb.), amit a böngésző enged.
 // Eszköz szintű tiltáshoz tartós eszköz azonosítót (cookie +
 // localStorage) és ujjlenyomat hash-eket is küld: minden elérhető
-// jelből (canvas, WebGL, audio, betűtípusok, képernyő, hardver,
-// nyelv/időzóna, böngésző motor, pluginok, média eszközök száma,
-// tároló, akku, hálózat stb.) komponensenként hash készül kliens
+// jelből (canvas, WebGL + precízió, audio, betűtípusok, hangok,
+// math, Intl formázás, kijelző/input képességek, billentyűzet
+// elrendezés, képernyő, hardver, nyelv/időzóna, böngésző motor,
+// pluginok, média eszközök száma, tároló, akku, hálózat stb.)
+// komponensenként hash készül kliens
 // oldalon, nyers ujjlenyomat adat nem hagyja el a böngészőt.
 (function () {
   var checking = false;
@@ -242,23 +244,233 @@
       return detected.join(',');
     }, '');
   }
+  // Speech synthesis hangok listája: eszközönként/böngészőnként
+  // jellegzetes, stabil jel. A lista néha csak esemény után töltődik.
+  function voicesSignal() {
+    return new Promise(function (resolve) {
+      try {
+        var synth = window.speechSynthesis;
+        if (!synth || !synth.getVoices) { resolve(''); return; }
+        var read = function () {
+          var voices = synth.getVoices() || [];
+          return voices.map(function (v) {
+            return [v.name, v.lang, v.default ? '1' : '0',
+              v.localService ? '1' : '0'].join(':');
+          }).sort().join('|');
+        };
+        var first = read();
+        if (first) { resolve(first); return; }
+        var done = false;
+        var timer = setTimeout(function () {
+          if (!done) { done = true; resolve(read()); }
+        }, 600);
+        synth.addEventListener('voiceschanged', function () {
+          if (done) return;
+          var v = read();
+          if (v) { done = true; clearTimeout(timer); resolve(v); }
+        });
+      } catch (e) { resolve(''); }
+    });
+  }
+  // WebGL precíziós formátumok és kontextus tulajdonságok külön
+  // komponensként (a renderer paraméterektől függetlenül is egyezhet).
+  function webglPrecisionSignal() {
+    return safe(function () {
+      var canvas = document.createElement('canvas');
+      var gl = canvas.getContext('webgl') ||
+        canvas.getContext('experimental-webgl');
+      if (!gl) return '';
+      var parts = [];
+      var attrs = safe(function () { return gl.getContextAttributes(); }, null);
+      if (attrs) {
+        parts.push(['alpha', 'antialias', 'depth', 'stencil',
+          'premultipliedAlpha', 'preserveDrawingBuffer',
+          'failIfMajorPerformanceCaveat', 'desynchronized']
+          .map(function (k) { return k + '=' + attrs[k]; }).join(','));
+      }
+      ['VERTEX_SHADER', 'FRAGMENT_SHADER'].forEach(function (shader) {
+        ['LOW_FLOAT', 'MEDIUM_FLOAT', 'HIGH_FLOAT', 'LOW_INT',
+          'MEDIUM_INT', 'HIGH_INT'].forEach(function (precision) {
+          var fmt = safe(function () {
+            var f = gl.getShaderPrecisionFormat(gl[shader], gl[precision]);
+            return f ? [f.rangeMin, f.rangeMax, f.precision].join(',') : '';
+          }, '');
+          parts.push(shader + ':' + precision + '=' + fmt);
+        });
+      });
+      ['MAX_TEXTURE_IMAGE_UNITS', 'MAX_VERTEX_TEXTURE_IMAGE_UNITS',
+        'MAX_COMBINED_TEXTURE_IMAGE_UNITS', 'MAX_CUBE_MAP_TEXTURE_SIZE',
+        'MAX_RENDERBUFFER_SIZE', 'MAX_VIEWPORT_DIMS', 'SAMPLE_BUFFERS',
+        'SAMPLES', 'SUBPIXEL_BITS'].forEach(function (name) {
+        var v = safe(function () { return gl.getParameter(gl[name]); }, '');
+        parts.push(name + '=' + (v && v.length ? Array.from(v).join(',') : v));
+      });
+      var lose = gl.getExtension('WEBGL_lose_context');
+      if (lose) lose.loseContext();
+      return parts.join('|');
+    }, '');
+  }
+  // Math függvények eredményei: böngésző motoronként/hardware-enként
+  // apró eltéréseket mutathatnak, frissítésen át is nagyrészt stabilak.
+  function mathSignal() {
+    return safe(function () {
+      var vals = [
+        Math.acos(0.123456789), Math.asin(0.123456789),
+        Math.atan(0.123456789), Math.atan2(1.2345, 6.789),
+        Math.cos(1.23456789), Math.sin(1.23456789),
+        Math.tan(1.23456789), Math.exp(1.2345), Math.log(1234.5678),
+        Math.log2(1234.5678), Math.log10(1234.5678),
+        Math.pow(1.2345, 6.789), Math.sqrt(1234.5678),
+        Math.cbrt(1234.5678), Math.sinh(1.2345), Math.cosh(1.2345),
+        Math.tanh(1.2345), Math.hypot(3.456, 7.891),
+        Math.expm1(1.2345), Math.log1p(1.2345)
+      ];
+      return vals.map(function (v) { return v.toPrecision(17); }).join('|');
+    }, '');
+  }
+  // Intl formázási sajátosságok + dátum/idő formátum rögzített
+  // időponttal (a helyi időzóna/nyelv beállításokat tükrözi).
+  function intlSignal() {
+    return safe(function () {
+      var parts = [];
+      var fixed = new Date(Date.UTC(2024, 0, 15, 13, 45, 30));
+      parts.push(safe(function () {
+        return new Intl.NumberFormat().format(1234567.891);
+      }, ''));
+      parts.push(safe(function () {
+        return new Intl.NumberFormat(undefined, {
+          style: 'currency', currency: 'EUR'
+        }).format(1234.5);
+      }, ''));
+      parts.push(safe(function () {
+        return new Intl.DateTimeFormat().format(fixed);
+      }, ''));
+      parts.push(safe(function () {
+        return new Intl.DateTimeFormat(undefined, {
+          dateStyle: 'full', timeStyle: 'long'
+        }).format(fixed);
+      }, ''));
+      parts.push(safe(function () {
+        var o = Intl.DateTimeFormat().resolvedOptions();
+        return [o.locale, o.calendar, o.numberingSystem, o.hourCycle,
+          o.timeZone].join(':');
+      }, ''));
+      parts.push(safe(function () {
+        var o = Intl.NumberFormat().resolvedOptions();
+        return [o.locale, o.numberingSystem].join(':');
+      }, ''));
+      parts.push(safe(function () {
+        var c = new Intl.Collator();
+        return [['a', 'á'], ['z', 'ä'], ['10', '2'], ['a', 'A']]
+          .map(function (p) { return c.compare(p[0], p[1]); }).join(',');
+      }, ''));
+      parts.push(safe(function () {
+        var pr = new Intl.PluralRules();
+        return [0, 1, 2, 5, 21].map(function (n) {
+          return pr.select(n);
+        }).join(',');
+      }, ''));
+      parts.push(safe(function () {
+        return new Intl.ListFormat().format(['a', 'b', 'c']);
+      }, ''));
+      parts.push(safe(function () {
+        return new Intl.RelativeTimeFormat().format(-3, 'day');
+      }, ''));
+      // Nyári/téli időszámítás eltolása rögzített dátumokon.
+      parts.push(new Date(2024, 0, 15).getTimezoneOffset());
+      parts.push(new Date(2024, 6, 15).getTimezoneOffset());
+      return parts.join('|');
+    }, '');
+  }
+  function mediaQuery(query) {
+    return safe(function () {
+      return window.matchMedia(query).matches ? '1' : '0';
+    }, '');
+  }
+  // Kijelző képességek és preferenciák (színskála, HDR, sötét mód,
+  // csökkentett mozgás stb.).
+  function displaySignal() {
+    return [
+      'gamut-srgb=' + mediaQuery('(color-gamut: srgb)'),
+      'gamut-p3=' + mediaQuery('(color-gamut: p3)'),
+      'gamut-rec2020=' + mediaQuery('(color-gamut: rec2020)'),
+      'hdr=' + mediaQuery('(dynamic-range: high)'),
+      'video-hdr=' + mediaQuery('(video-dynamic-range: high)'),
+      'forced-colors=' + mediaQuery('(forced-colors: active)'),
+      'inverted=' + mediaQuery('(inverted-colors: inverted)'),
+      'contrast-more=' + mediaQuery('(prefers-contrast: more)'),
+      'contrast-less=' + mediaQuery('(prefers-contrast: less)'),
+      'reduced-motion=' + mediaQuery('(prefers-reduced-motion: reduce)'),
+      'reduced-transparency=' +
+        mediaQuery('(prefers-reduced-transparency: reduce)'),
+      'reduced-data=' + mediaQuery('(prefers-reduced-data: reduce)'),
+      'dark=' + mediaQuery('(prefers-color-scheme: dark)'),
+      'monochrome=' + mediaQuery('(monochrome)'),
+      'update-fast=' + mediaQuery('(update: fast)'),
+      'update-slow=' + mediaQuery('(update: slow)'),
+      'scripting=' + mediaQuery('(scripting: enabled)')
+    ].join('|');
+  }
+  // Beviteli eszköz: érintés események, pointer típus, hover támogatás.
+  function inputSignal() {
+    return [
+      'touchstart=' + ('ontouchstart' in window ? '1' : '0'),
+      'TouchEvent=' + (typeof window.TouchEvent !== 'undefined' ? '1' : '0'),
+      'PointerEvent=' +
+        (typeof window.PointerEvent !== 'undefined' ? '1' : '0'),
+      'maxTouchPoints=' + (navigator.maxTouchPoints || 0),
+      'pointer-coarse=' + mediaQuery('(pointer: coarse)'),
+      'pointer-fine=' + mediaQuery('(pointer: fine)'),
+      'pointer-none=' + mediaQuery('(pointer: none)'),
+      'any-pointer-coarse=' + mediaQuery('(any-pointer: coarse)'),
+      'any-pointer-fine=' + mediaQuery('(any-pointer: fine)'),
+      'hover=' + mediaQuery('(hover: hover)'),
+      'any-hover=' + mediaQuery('(any-hover: hover)')
+    ].join('|');
+  }
+  // Billentyűzet elrendezés, ha a böngésző kiadja (Keyboard API).
+  function keyboardSignal() {
+    return new Promise(function (resolve) {
+      try {
+        var kb = navigator.keyboard;
+        if (!kb || !kb.getLayoutMap) { resolve(''); return; }
+        var done = false;
+        var timer = setTimeout(function () {
+          if (!done) { done = true; resolve(''); }
+        }, 800);
+        kb.getLayoutMap().then(function (map) {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          var codes = ['KeyQ', 'KeyW', 'KeyE', 'KeyA', 'KeyS', 'KeyD',
+            'KeyZ', 'KeyX', 'KeyY', 'Digit1', 'Digit2', 'Minus', 'Equal',
+            'BracketLeft', 'Semicolon', 'Quote', 'Comma', 'Period'];
+          resolve(codes.map(function (code) {
+            return code + '=' + (map.get(code) || '');
+          }).join('|'));
+        }).catch(function () {
+          if (!done) { done = true; clearTimeout(timer); resolve(''); }
+        });
+      } catch (e) { resolve(''); }
+    });
+  }
   // Minden elérhető jel komponensenként hash-elve.
   function collectFingerprint(device) {
     if (fingerprint) return Promise.resolve(fingerprint);
     if (fingerprintPromise) return fingerprintPromise;
     var d = device || {};
     var nav = navigator;
+    // Képernyő tájolás-függetlenül (forgatás ne változtassa a jelet),
+    // elérhető méret nélkül (böngésző sávok miatt változékony).
+    var screenDims = [
+      safe(function () { return screen.width; }, 0),
+      safe(function () { return screen.height; }, 0)
+    ].sort(function (a, b) { return a - b; });
     var screenParts = [
-      safe(function () { return screen.width; }, ''),
-      safe(function () { return screen.height; }, ''),
-      safe(function () { return screen.availWidth; }, ''),
-      safe(function () { return screen.availHeight; }, ''),
+      screenDims[0], screenDims[1],
       safe(function () { return screen.colorDepth; }, ''),
       safe(function () { return screen.pixelDepth; }, ''),
       window.devicePixelRatio || '',
-      safe(function () {
-        return screen.orientation && screen.orientation.type;
-      }, ''),
       nav.maxTouchPoints || 0
     ].join('|');
     var hardwareParts = [
@@ -272,12 +484,18 @@
       (nav.languages || []).join(','),
       safe(function () {
         return Intl.DateTimeFormat().resolvedOptions().timeZone;
-      }, ''),
-      new Date().getTimezoneOffset()
+      }, '')
+      // Aktuális UTC eltolás nélkül: nyári időszámítás váltáskor
+      // változna, az időzóna neve stabilabb jel.
     ].join('|');
+    // Böngésző jel verziószámok nélkül, hogy böngésző frissítés után
+    // is egyezzen (a motor/platform marad).
+    var uaStable = (nav.userAgent || '')
+      .replace(/\/[\d.]+/g, '')
+      .replace(/\b\d+(\.\d+)+\b/g, '');
     var browserParts = [
-      nav.userAgent || '', nav.platform || '', nav.vendor || '',
-      nav.product || '', d.uaFullVersion || '', d.fullVersionList || '',
+      uaStable, nav.platform || '', nav.vendor || '',
+      nav.product || '',
       safe(function () { return nav.plugins ? nav.plugins.length : ''; }, ''),
       safe(function () {
         return nav.mimeTypes ? nav.mimeTypes.length : '';
@@ -335,27 +553,41 @@
         }).catch(function () { return ''; });
       }
     } catch (e) { /* akku nem elérhető */ }
-    fingerprintPromise = Promise.all([
-      hashText(canvasSignal()),
-      hashText(webglSignal()),
-      audioSignal().then(hashText),
-      hashText(fontsSignal()),
-      hashText(screenParts),
-      hashText(hardwareParts),
-      hashText(localeParts),
-      hashText(browserParts),
-      mediaPromise.then(hashText),
-      storagePromise.then(hashText),
-      batteryPromise.then(hashText),
-      hashText(networkParts),
-      hashText(miscParts)
-    ]).then(function (hashes) {
-      var keys = ['canvas', 'webgl', 'audio', 'fonts', 'screen',
-        'hardware', 'locale', 'browser', 'media', 'storage', 'battery',
-        'network', 'misc'];
+    // Csak nem üres jelek hash-elődnek: a hiányzó jel (pl. nincs audio
+    // vagy hanglista) ne számítson egyezésnek két eszköz között.
+    var rawSignals = [
+      ['canvas', Promise.resolve(canvasSignal())],
+      ['webgl', Promise.resolve(webglSignal())],
+      ['audio', audioSignal()],
+      ['fonts', Promise.resolve(fontsSignal())],
+      ['voices', voicesSignal()],
+      ['math', Promise.resolve(mathSignal())],
+      ['intl', Promise.resolve(intlSignal())],
+      ['webglPrecision', Promise.resolve(webglPrecisionSignal())],
+      ['display', Promise.resolve(displaySignal())],
+      ['input', Promise.resolve(inputSignal())],
+      ['keyboard', keyboardSignal()],
+      ['screen', Promise.resolve(screenParts)],
+      ['hardware', Promise.resolve(hardwareParts)],
+      ['locale', Promise.resolve(localeParts)],
+      ['browser', Promise.resolve(browserParts)],
+      ['media', mediaPromise],
+      ['storage', storagePromise],
+      ['battery', batteryPromise],
+      ['network', Promise.resolve(networkParts)],
+      ['misc', Promise.resolve(miscParts)]
+    ];
+    fingerprintPromise = Promise.all(rawSignals.map(function (pair) {
+      return pair[1].then(function (raw) {
+        if (!raw) return null;
+        return hashText(raw).then(function (hash) {
+          return [pair[0], hash];
+        });
+      }).catch(function () { return null; });
+    })).then(function (pairs) {
       var out = {};
-      keys.forEach(function (key, i) {
-        if (hashes[i]) out[key] = hashes[i];
+      pairs.forEach(function (pair) {
+        if (pair && pair[1]) out[pair[0]] = pair[1];
       });
       fingerprint = out;
       return out;

@@ -182,17 +182,27 @@ internettel/IP-ről se lehessen belépni, amíg a tiltás tart:
    IP tiltások) az eszköz azonosító is tiltás alá kerül ugyanarra az
    időtartamra, végleges tiltásnál véglegesen.
 2. **Eszköz ujjlenyomat**: a kliens minden elérhető jelből
-   komponensenként hash-t küld (canvas, WebGL renderer/vendor és
-   paraméterek, audio, betűtípusok, képernyő, érintőpontok, RAM, CPU
-   magok, időzóna + eltolás, nyelvek, platform/modell, böngésző motor,
-   plugin/mime típusok, média eszközök darabszáma, tároló becslés,
-   akkumulátor, hálózat, színmélység, pixelarány, doNotTrack, cookie
-   és PDF viewer engedélyezve). Nyers ujjlenyomat adat nem kerül sem
-   tárolásra, sem Discord naplóba. Azonosító hiányában
-   (adattörlés/inkognitó) csak erős, többjeles egyezés blokkol
-   (legalább 2 magas entrópiájú jel és több további komponens
-   egyezése), a hamis pozitív minimalizálására; az akku és a hálózat
-   változékony jelei nem számítanak a küszöbbe.
+   komponensenként hash-t küld (canvas, WebGL renderer/vendor,
+   paraméterek és shader precízió, audio, betűtípusok, speech
+   synthesis hangok listája, math függvények eredményei, Intl
+   formázási sajátosságok és dátumformátum, kijelző képességek
+   (színskála, HDR, sötét mód, csökkentett mozgás), beviteli eszköz
+   (érintés, pointer típus, hover), billentyűzet elrendezés,
+   képernyő tájolás-függetlenül, érintőpontok, RAM, CPU magok,
+   időzóna, nyelvek, platform/modell, böngésző motor verziószám
+   nélkül, plugin/mime típusok, média eszközök darabszáma, tároló
+   becslés, akkumulátor, hálózat, színmélység, pixelarány,
+   doNotTrack, cookie és PDF viewer engedélyezve). Hiányzó jel nem
+   kerül a hash-ek közé, így nem számít egyezésnek. Nyers ujjlenyomat
+   adat nem kerül sem tárolásra, sem Discord naplóba. Azonosító
+   hiányában (adattörlés/inkognitó) csak erős egyezés blokkol:
+   legalább 12 pont súlyozott egyezés, legalább 5 komponens,
+   legalább 3 magas entrópiájú jel, legalább 60%-os egyezési arány,
+   és canvas vagy audio „horgony” jel egyezése. Így böngésző
+   frissítés vagy kisebb változás után is felismeri az eszközt, de
+   azonos modellű másik eszközt (eltérő canvas/audio) nem blokkol
+   tévesen. A változékony jelek (akku, hálózat, tároló) súly
+   nélküliek, nem rontják az egyezést.
 3. Másik IP-ről érkező tiltott eszköz tiltott oldalt kap hátralévő
    idővel és okkal, a tiltás naplóba pedig „Tiltott eszköz próbált
    belépni másik IP-ről” üzenet megy, eszköz+IP páronként egyszer.

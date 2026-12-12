@@ -1588,17 +1588,28 @@ const DEVICE_COOKIE = 'szaby_device';
 const DEVICE_COOKIE_TTL_MS = 365 * 24 * 60 * 60 * 1000;
 const bannedDevices = new Map(); // deviceIdHash|fp:<hash> -> { until, reason, ips:Set, fingerprint, notified:Set, permanent }
 const FINGERPRINT_COMPONENTS = [
-  'canvas', 'webgl', 'audio', 'fonts', 'screen', 'hardware', 'locale',
-  'browser', 'media', 'storage', 'battery', 'network', 'misc'
+  'canvas', 'webgl', 'audio', 'fonts', 'voices', 'math', 'intl',
+  'webglPrecision', 'display', 'input', 'keyboard', 'screen', 'hardware',
+  'locale', 'browser', 'media', 'storage', 'battery', 'network', 'misc'
 ];
-// Súlyok az erős egyezéshez. Az akku és a hálózat gyorsan változik,
-// ezért önmagában nem számít a blokkolási küszöbbe.
+// Súlyok az erős egyezéshez. Stabil, eszközre jellemző jelek nagyobb
+// súllyal; változékony jelek (akku, hálózat, tároló) súly nélkül, hogy
+// se ne segítsék, se ne rontsák az egyezést. A böngésző jel a kliensen
+// verziószám nélkül készül, ezért frissítés után is egyezhet.
 const FINGERPRINT_WEIGHTS = {
-  canvas: 3, webgl: 3, audio: 3, fonts: 2, screen: 2, hardware: 2,
-  locale: 1, browser: 2, media: 1, storage: 1, battery: 0, network: 0,
-  misc: 1
+  canvas: 3, webgl: 3, audio: 3, fonts: 2, voices: 2, math: 2,
+  intl: 1, webglPrecision: 1, display: 1, input: 1, keyboard: 2,
+  screen: 2, hardware: 2, locale: 1, browser: 1, media: 1, storage: 0,
+  battery: 0, network: 0, misc: 1
 };
-const FINGERPRINT_HIGH_ENTROPY = ['canvas', 'webgl', 'audio', 'fonts'];
+const FINGERPRINT_HIGH_ENTROPY = [
+  'canvas', 'webgl', 'audio', 'fonts', 'voices', 'math'
+];
+// Horgony jelek: legalább az egyiknek egyeznie kell az erős
+// egyezéshez. Azonos modellű másik eszköz szinte minden más jelet
+// (képernyő, hardver, hangok, math, Intl stb.) megoszthat, de a
+// canvas/audio renderelés apró eltérései eszközönként különböznek.
+const FINGERPRINT_ANCHORS = ['canvas', 'audio'];
 
 function validDeviceId(id) {
   return typeof id === 'string' && /^[A-Za-z0-9_-]{32,128}$/.test(id);
@@ -1648,20 +1659,39 @@ function fingerprintOverallHash(fingerprint) {
   if (!parts.length) return null;
   return crypto.createHash('sha256').update(parts.join('|')).digest('hex');
 }
-// Ujjlenyomat egyezés pontozása. Erős egyezés: legalább 10 pont,
-// legalább 4 komponens és legalább 2 magas entrópiájú jel egyezik.
+// Ujjlenyomat egyezés pontozása, részleges egyezés kezelésével:
+// - csak mindkét oldalon meglévő, súlyozott jelek számítanak;
+//   változékony jelek (akku/hálózat/tároló) nem rontják az arányt;
+// - az arány (egyező súly / összehasonlítható súly) engedi a kisebb
+//   változásokat (böngésző frissítés, preferencia váltás), de nem
+//   engedi, hogy kevés egyező jel sok eltérő mellett blokkoljon;
+// - horgony jel (canvas vagy audio) egyezése kötelező, hogy azonos
+//   modellű másik eszköz ne blokkolódjon tévesen.
+// Erős egyezés: legalább 12 pont, legalább 5 komponens, legalább 3
+// magas entrópiájú jel, legalább 60% arány és horgony egyezés.
 function fingerprintMatchScore(a, b) {
-  const result = { score: 0, matched: [], highEntropy: 0, strong: false };
+  const result = {
+    score: 0, matched: [], mismatched: [], highEntropy: 0,
+    anchor: false, comparable: 0, ratio: 0, strong: false
+  };
   if (!a || !b) return result;
   for (const key of FINGERPRINT_COMPONENTS) {
-    if (a[key] && b[key] && a[key] === b[key]) {
-      result.score += FINGERPRINT_WEIGHTS[key] || 0;
-      if ((FINGERPRINT_WEIGHTS[key] || 0) > 0) result.matched.push(key);
+    const weight = FINGERPRINT_WEIGHTS[key] || 0;
+    if (!weight || !a[key] || !b[key]) continue;
+    result.comparable += weight;
+    if (a[key] === b[key]) {
+      result.score += weight;
+      result.matched.push(key);
       if (FINGERPRINT_HIGH_ENTROPY.includes(key)) result.highEntropy++;
+      if (FINGERPRINT_ANCHORS.includes(key)) result.anchor = true;
+    } else {
+      result.mismatched.push(key);
     }
   }
-  result.strong = result.score >= 10 && result.matched.length >= 4 &&
-    result.highEntropy >= 2;
+  result.ratio = result.comparable
+    ? result.score / result.comparable : 0;
+  result.strong = result.score >= 12 && result.matched.length >= 5 &&
+    result.highEntropy >= 3 && result.ratio >= 0.6 && result.anchor;
   return result;
 }
 function getDeviceBanEntry(key) {

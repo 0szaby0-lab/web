@@ -2568,6 +2568,9 @@ async function notifyVpn(ip, fullUrl, info, options = {}) {
   // Heartbeat észlelés: a látogató az oldal betöltése közben kapcsolta
   // be a VPN-t, ezt a napló címe és leírása is egyértelműen jelezze.
   const duringUse = options.duringUse === true;
+  // Első VPN-látogatásnál is szerepeljen az észlelt IP címe a naplóban
+  // (geo adatai nélkül, ahogy a felhasználó kérte).
+  const vpnIp = options.vpnIp || (!options.originalIp ? ip : null);
   // Geo adat csak az EREDETI IP-ről, jelölt blokkban: a VPN IP
   // országát/városát/szolgáltatóját egyáltalán nem írjuk ki, hogy ne
   // tűnjön úgy, mintha azt tiltottuk volna. Az eredeti IP geo-ját
@@ -2597,10 +2600,10 @@ async function notifyVpn(ip, fullUrl, info, options = {}) {
         (options.originalIp
           ? `**Tiltott IP (eredeti):** ${options.originalIp}\n`
           : (options.banDuration && options.vpnIp
-            ? `**Tiltott IP (VPN IP, eredeti nem ismert):** ${options.vpnIp}\n`
+            ? `**Tiltott IP (VPN IP, eredeti nem ismert):** ${vpnIp}\n`
             : '')) +
-        (options.vpnIp
-          ? `**VPN IP:** ${options.vpnIp}` +
+        (vpnIp
+          ? `**VPN IP:** ${vpnIp}` +
             (options.originalIp ? ' (csak blokkolva)' : '') + '\n'
           : '') +
         (options.banDuration

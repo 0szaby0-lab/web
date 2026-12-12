@@ -223,11 +223,13 @@ window.onload = () => {
   updateData();
   setInterval(updateData, 5000);
   loadTrack(0);
+  // A látogatószámláló már az oldal megnyitásakor lekérdeződik,
+  // nem a szabályzat elfogadásakor.
+  countVisitor();
   document.getElementById("start-btn").addEventListener("click", () => {
     const _0x2f679c = document.getElementById("welcome-overlay");
     _0x2f679c.style.opacity = "0";
     setTimeout(() => _0x2f679c.remove(), 500);
-    countVisitor();
     audio.play().then(() => {
       document.getElementById("play-btn").innerHTML = "<i class=\"fas fa-pause\"></i>";
     });

@@ -45,10 +45,15 @@ function reportBadActivity(_0x3bb2ef) {
     console.log("Rendszer válasza:", _0xf0cdea);
   }).catch(_0x275847 => {});
 }
-document.getElementById("acceptBtn").onclick = function () {
-  document.getElementById("blockModal").style.display = "none";
-  document.getElementById("audio").play();
-};
+const acceptButton = document.getElementById("acceptBtn");
+if (acceptButton) {
+  acceptButton.onclick = function () {
+    const blockModal = document.getElementById("blockModal");
+    if (blockModal) blockModal.style.display = "none";
+    const audioElement = document.getElementById("audio");
+    if (audioElement) audioElement.play();
+  };
+}
 function isDesktop() {
   return window.innerWidth > 768;
 }

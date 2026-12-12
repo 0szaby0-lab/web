@@ -6,6 +6,11 @@ Express alapú weboldal szerver Discord naplózással és IP védelemmel.
 
 - **Látogató naplózás Discordra**: minden HTML oldalletöltésnél üzenet megy a
   Discord webhookra a látogató IP-jével, országával, városával, szolgáltatójával.
+  Az IP/VPN/eszköz ellenőrzés, a Discord naplózás, a számláló és a
+  heartbeat már az oldal megnyitásakor elindul, a „SZABÁLYOK ELFOGADÁSA &
+  BELÉPÉS” gomb megnyomása előtt; a szabályzat ablak csak a belépést
+  takarja, az észlelést nem késlelteti. A heartbeat script a fő oldalak
+  `<head>` részének elején töltődik.
   A geo adatokat az ipwhois.app adja, proxyval lekérdezve, hogy a napi limit
   ne a szerver saját IP-jét terhelje.
 - **Automatikus proxy lista**: a szerver alapból 24 óránként

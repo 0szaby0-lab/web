@@ -8,9 +8,15 @@ Express alapú weboldal szerver Discord naplózással és IP védelemmel.
   Discord webhookra a látogató IP-jével, országával, városával, szolgáltatójával.
   A geo adatokat az ipwhois.app adja, proxyval lekérdezve, hogy a napi limit
   ne a szerver saját IP-jét terhelje.
-- **Automatikus proxy lista**: a szerver pár óránként friss, ellenőrzött
-  ingyenes proxy listát tölt le, leteszteli a jelölteket, és a leggyorsabb
-  működőt használja „ragadósan". A kézi `proxies.txt` lista is megmarad.
+- **Automatikus proxy lista**: a szerver alapból 24 óránként
+  (`PROXY_REFRESH_HOURS`) friss, ellenőrzött ingyenes proxy listát tölt le,
+  leteszteli a jelölteket, és csak a gyors, működő proxyk maradnak bent.
+  Alacsony készletnél háttérben utánpótlás is indul. Minden proxy-állapot
+  Discord üzenet (stabil proxy, csere, limit-váltás, direkt geo) tartalmazza,
+  összesen hány működő gyors proxy van bent, mikor lesz a következő
+  ütemezett frissítés (dátum, óra:perc és hány óra múlva), és jelzi, ha
+  alacsony készlet miatt utánpótlás történt. A kézi `proxies.txt` lista is
+  megmarad.
 - **Geo szolgáltató lánc + limit miatti proxyváltás**: a geo lekérdezés
   mindig proxyn keresztül megy, szolgáltató lánccal: elsődleges az
   ipwhois.app, sikertelen válasz esetén (pl. `success:false` limit nélkül)
@@ -108,7 +114,7 @@ A régi, előtag nélküli nevek visszafelé kompatibilisen továbbra is működ
 | `PROXY_LOW_WATERMARK` | Ez alá csökkenve háttérben proxy utánpótlás indul (alap: 3) |
 | `PROXY_REFILL_WAIT_MS` | Üres készletnél a geo lekérdezés ennyit vár az utánpótlásra (alap: 12000) |
 | `GEO_FAIL_CACHE_MS` | Sikertelen geo gyorsítótár ideje ms-ben (alap: 180000, sikeres geo 24 óra) |
-| `PROXY_REFRESH_HOURS` | Automatikus proxy frissítés órában (alap: 6) |
+| `PROXY_REFRESH_HOURS` | Ütemezett proxy generálás/frissítés órában (alap: 24) |
 | `DISABLE_AUTO_PROXY` | `true` esetén csak a kézi `proxies.txt` használata |
 | `ALLOW_DIRECT_GEO` | Alapból `true`: ha egy proxy sem működik, végső esetben direkt geo lekérés. `false` esetén soha nem kérdez proxy nélkül, inkább geo adat nélkül naplóz |
 | `PROXY_LIST_URLS` | Saját proxy lista URL-ek vesszővel |

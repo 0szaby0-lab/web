@@ -38,7 +38,8 @@ const ADMIN_PASSWORD = process.env.G_ADMIN_PASSWORD || process.env.ADMIN_PASSWOR
 const COUNTER_API_URL = process.env.COUNTER_API_URL;
 const TRUST_CLOUDFLARE = process.env.TRUST_CLOUDFLARE === 'true';
 const IP_CACHE_MS = (parseFloat(process.env.IP_CACHE_HOURS || '24') || 24) * 60 * 60 * 1000;
-const PROXY_REFRESH_MS = (parseFloat(process.env.PROXY_REFRESH_HOURS || '6') || 6) * 60 * 60 * 1000;
+// Ütemezett proxy generálás/frissítés: alapból 24 óránként újakat tesztelünk.
+const PROXY_REFRESH_MS = (parseFloat(process.env.PROXY_REFRESH_HOURS || '24') || 24) * 60 * 60 * 1000;
 const DISABLE_AUTO_PROXY = process.env.DISABLE_AUTO_PROXY === 'true';
 const PROXY_LIST_URLS = (process.env.PROXY_LIST_URLS ||
   'https://proxy-scraper.de/socks5.txt,https://proxy-scraper.de/http.txt')
@@ -221,6 +222,11 @@ let proxyPool = [];            // használható, gyors proxyk (string), sebessé
 let CURRENT_MASTER_PROXY = null;
 let lastProxyNotifyAt = 0;
 let proxyRefreshPromise = null; // egyszerre csak egy frissítés/utánpótlás fut
+let lastProxyRefreshAt = null;   // utolsó proxy frissítés/utánpótlás vége (ms)
+let nextProxyRefreshAt = null;   // következő ütemezett frissítés ideje (ms)
+let currentProxyRefreshReason = null; // futó frissítés oka (ütemezett/utánpótlás)
+let lastProxyRefillAt = null;    // utolsó alacsony-készlet utánpótlás indítása
+let lastProxyRefillReason = null;
 let proxyAutoRefillEnabled = false; // éles indításkor kapcsoljuk be
 let proxyCandidateSourceForTest = null;
 // Limitet elért proxyk: proxy -> meddig ne használjuk újra (24 óra).
@@ -287,8 +293,10 @@ function removeProxyFromPool(proxyStr, reason) {
 function ensureProxyRefill(reason) {
   if (proxyRefreshPromise) return proxyRefreshPromise;
   if (!proxyAutoRefillEnabled && !proxyCandidateSourceForTest) return null;
+  lastProxyRefillAt = Date.now();
+  lastProxyRefillReason = reason;
   console.log(`🔄 Proxy utánpótlás indul (${reason}), készlet: ${proxyPool.length} db`);
-  return refreshProxyPool().catch(e => {
+  return refreshProxyPool(`utánpótlás: ${reason}`).catch(e => {
     console.error('Proxy utánpótlási hiba:', e.message);
     return null;
   });
@@ -365,6 +373,53 @@ function parseProxyList(text, listUrl) {
   return out;
 }
 
+// Következő ütemezett proxy frissítés időpontja. Ha még nincs ütemezve
+// (pl. indulási frissítés közben), az utolsó frissítés + PROXY_REFRESH_MS
+// az irányadó, mert az ütemezés a frissítés végén onnan számol tovább.
+function getNextProxyRefreshAt(now = Date.now()) {
+  if (nextProxyRefreshAt && nextProxyRefreshAt > now) return nextProxyRefreshAt;
+  const base = lastProxyRefreshAt && lastProxyRefreshAt > now - PROXY_REFRESH_MS
+    ? lastProxyRefreshAt : now;
+  return base + PROXY_REFRESH_MS;
+}
+
+function formatProxyRefreshTime(ts) {
+  return new Intl.DateTimeFormat('hu-HU', {
+    timeZone: 'Europe/Bucharest',
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hour12: false
+  }).format(new Date(ts));
+}
+
+function formatRelativeHours(ts, now = Date.now()) {
+  const diffMs = Math.max(0, ts - now);
+  if (diffMs < 60 * 60 * 1000) {
+    return `kb. ${Math.max(1, Math.round(diffMs / 60000))} perc múlva`;
+  }
+  const hours = (diffMs / 3600000).toFixed(1).replace('.', ',').replace(',0', '');
+  return `kb. ${hours} óra múlva`;
+}
+
+// Minden proxy-állapot üzenet végére: készlet darabszáma, következő
+// ütemezett frissítés, és utánpótlás jelzése, ha alacsony készlet miatt volt.
+function proxyStatusInfoLines(now = Date.now(), finishing = false) {
+  const nextAt = getNextProxyRefreshAt(now);
+  const lines = [
+    `**Működő gyors proxyk összesen:** ${proxyPool.length} db`,
+    `**Következő proxy frissítés:** ${formatProxyRefreshTime(nextAt)} ` +
+      `(${formatRelativeHours(nextAt, now)}, ${PROXY_REFRESH_MS / 3600000} óránként)`
+  ];
+  const refillRunning = proxyRefreshPromise &&
+    currentProxyRefreshReason && currentProxyRefreshReason.startsWith('utánpótlás');
+  const refillRecent = lastProxyRefillAt && now - lastProxyRefillAt < 10 * 60 * 1000;
+  if (refillRunning || refillRecent) {
+    lines.push(`**Készlet-utánpótlás:** alacsony készlet miatt ` +
+      `${refillRunning && !finishing ? 'folyamatban' : 'nemrég történt'}` +
+      (lastProxyRefillReason ? ` (${lastProxyRefillReason})` : ''));
+  }
+  return lines.join('\n');
+}
+
 async function logProxyStatus(title, message, color) {
   // Spam védelem: legfeljebb félóránként egy proxy értesítés.
   const now = Date.now();
@@ -374,9 +429,9 @@ async function logProxyStatus(title, message, color) {
     username: 'Proxy Monitor',
     embeds: [{
       title,
-      description: message,
+      description: `${message}\n\n${proxyStatusInfoLines(now, title.startsWith('✅'))}`,
       color,
-      footer: { text: `Rendszeridő: ${new Date().toLocaleTimeString()}` }
+      footer: { text: `Rendszeridő: ${new Date().toLocaleTimeString('hu-HU', { timeZone: 'Europe/Bucharest' })}` }
     }]
   });
 }
@@ -562,9 +617,10 @@ async function loadProxyCandidates() {
   return { manual, auto };
 }
 
-async function refreshProxyPool() {
+async function refreshProxyPool(reason = 'ütemezett frissítés') {
   // Egyszerre csak egy frissítés fusson; a többi hívó ugyanazt várja meg.
   if (proxyRefreshPromise) return proxyRefreshPromise;
+  currentProxyRefreshReason = reason;
   proxyRefreshPromise = (async () => {
     const { manual, auto } = await loadProxyCandidates();
     // Jelöltek: kézi proxyk elöl, utána véletlen sorrendű automatikusak.
@@ -611,6 +667,7 @@ async function refreshProxyPool() {
 
     const fast = selectFastProxies(results);
     proxyPool = fast.map(r => r.candidate);
+    lastProxyRefreshAt = Date.now();
     if (fast.length) {
       const best = fast[0].candidate;
       const changed = best !== previousMaster;
@@ -633,13 +690,19 @@ async function refreshProxyPool() {
           : 'Geo adat nélkül naplózunk (ALLOW_DIRECT_GEO=false).'));
     }
     return proxyPool;
-  })().finally(() => { proxyRefreshPromise = null; });
+  })().finally(() => {
+    proxyRefreshPromise = null;
+    currentProxyRefreshReason = null;
+  });
   return proxyRefreshPromise;
 }
 
 function scheduleProxyRefresh() {
+  nextProxyRefreshAt = Date.now() + PROXY_REFRESH_MS;
+  console.log(`🗓️ Következő ütemezett proxy frissítés: ` +
+    `${formatProxyRefreshTime(nextProxyRefreshAt)} (${formatRelativeHours(nextProxyRefreshAt)})`);
   setTimeout(async () => {
-    try { await refreshProxyPool(); } catch (e) { console.error('Proxy frissítési hiba:', e.message); }
+    try { await refreshProxyPool('ütemezett frissítés'); } catch (e) { console.error('Proxy frissítési hiba:', e.message); }
     scheduleProxyRefresh();
   }, PROXY_REFRESH_MS).unref?.();
 }
@@ -1640,7 +1703,7 @@ if (require.main === module) {
   app.listen(PORT, () => console.log(`Szerver elindult: http://localhost:${PORT}`));
   // Proxy lista első frissítése indulás után, utána ütemezetten.
   setTimeout(() => {
-    refreshProxyPool().catch(e => console.error('Proxy frissítési hiba:', e.message));
+    refreshProxyPool('indulási frissítés').catch(e => console.error('Proxy frissítési hiba:', e.message));
     scheduleProxyRefresh();
   }, 5000).unref?.();
 }
@@ -1652,6 +1715,7 @@ module.exports = {
   GEO_PROVIDERS, testProxy, isProxyExhausted, selectFastProxies,
   refreshProxyPool, getIpInfo, formatGeoData, enrichGeoData,
   countryFlagEmoji, timezoneOffsetMinutes, ensureProxyRefill,
+  PROXY_REFRESH_MS, getNextProxyRefreshAt, proxyStatusInfoLines, logProxyStatus,
   _setVpnFetcherForTest(fn) { vpnFetcher = fn || fetchVpn; },
   _setProxyTesterForTest(fn) { proxyTester = fn || testProxy; },
   _setProxyStateForTest(pool, master) {
@@ -1665,5 +1729,15 @@ module.exports = {
   _setProxyCandidateSourceForTest(fn) { proxyCandidateSourceForTest = fn || null; },
   _setProxyAutoRefillForTest(on) { proxyAutoRefillEnabled = !!on; },
   _clearIpInfoCacheForTest() { ipInfoCache.clear(); ipInfoInFlight.clear(); },
-  _getIpInfoCacheEntryForTest(ip) { return ipInfoCache.get(ip) || null; }
+  _getIpInfoCacheEntryForTest(ip) { return ipInfoCache.get(ip) || null; },
+  _setProxyRefreshTimesForTest({ last = null, next = null, refillAt = null, refillReason = null } = {}) {
+    lastProxyRefreshAt = last;
+    nextProxyRefreshAt = next;
+    lastProxyRefillAt = refillAt;
+    lastProxyRefillReason = refillReason;
+    lastProxyNotifyAt = 0;
+  },
+  _getProxyRefreshTimesForTest() {
+    return { lastProxyRefreshAt, nextProxyRefreshAt, lastProxyRefillAt, lastProxyRefillReason };
+  }
 };

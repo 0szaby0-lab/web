@@ -106,6 +106,18 @@ Express alapú weboldal szerver Discord naplózással és IP védelemmel.
   nyitható meg. Közvetlen link, idegen oldal beágyazása (hotlink),
   referer nélküli szkriptelt letöltés és ismert letöltő programok
   (wget, curl, HTTrack, yt-dlp, aria2, IDM stb.) tiltva vannak.
+  A letöltő/bot blokkolás két rétegben fut: a Cloudflare Pages proxy
+  már a Render előtt 403-at ad az ismert letöltő eszközöknek,
+  szkript könyvtáraknak (python-requests, Go-http-client, OkHttp,
+  Postman stb.), headless böngészőknek (Headless Chrome, Puppeteer,
+  Playwright, Selenium), üres User-Agentnek és a gyanús fejléc
+  kombinációknak (böngészőnek látszó UA Sec-Fetch/referer nélkül);
+  ugyanez a lista az origin szerveren is fut, így a közvetlen Render
+  cím sem kerülőút. Az origin oldali blokkolás deduplikált Discord
+  riasztást küld a riasztások szobába (IP + eszköz neve). A `/healthz`
+  kivétel monitorozáshoz, a Discord/Google link-előnézet továbbra is
+  átmehet. Korlát: a User-Agent hamisítható, ezért ez réteges
+  védelem a többi réteggel együtt, nem önálló garancia.
   Könyvtár listázás nincs, érzékeny fájlok (`.env`, `package.json`,
   `server.js`, `proxies.txt`, source map stb.) webesen nem érhetők el.
   Gyors tömeges fájlletöltés IP-nként korlátozott

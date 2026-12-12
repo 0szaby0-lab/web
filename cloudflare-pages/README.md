@@ -11,6 +11,19 @@ https://szaby.pages.dev/szaby
 ```
 
 A böngészőben végig a `szaby.pages.dev` cím marad, átirányításnál is.
+
+A proxy emellett már a Render előtt blokkolja (403) az ismert
+letöltő eszközöket és botokat: curl, wget, python-requests,
+python-urllib, Go-http-client, libwww-perl, HTTrack, yt-dlp,
+youtube-dl, aria2, IDM, JDownloader, Scrapy, OkHttp, Postman,
+Insomnia, headless böngészők (Headless Chrome, PhantomJS, Selenium,
+Puppeteer, Playwright), üres User-Agent, valamint a gyanús fejléc
+kombinációk (böngészőnek látszó UA, de fájlkérésnél nincs
+Sec-Fetch/referer, oldalnyitásnál nincs Sec-Fetch/Accept-Language).
+A `/healthz` kivétel monitorozáshoz, a Discord/Google link-előnézet
+továbbra is átmehet. Ugyanez a lista az origin szerveren is fut,
+ott a blokkolás deduplikált Discord riasztást is küld. Korlát: a
+User-Agent hamisítható, ez réteges védelem.
 A valódi látogatói IP-t a proxy `X-Szaby-Client-IP` fejlécben adja át,
 közös titokkal (`PROXY_SHARED_SECRET`) hitelesítve, így a VPN
 észlelés, a Discord naplózás és a tiltás a látogató valódi IP-jére

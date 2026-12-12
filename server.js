@@ -3139,24 +3139,132 @@ app.get('/healthz', (req, res) => {
   });
 });
 
+// ==========================================
+// LETÖLTŐ / BOT BLOKKOLÁS (origin oldalon is)
+// Ugyanaz a bővített lista fut a Cloudflare Pages proxyban is
+// (cloudflare-pages/_worker.js), ott a kérés el sem jut ideig.
+// Itt azért kell újra, hogy a közvetlen Render cím se legyen
+// kerülőút. Őszinte korlát: a User-Agent hamisítható, ezért ez
+// csak az egyik réteg a fájlvédelem, az aláírt linkek, a
+// VPN/tiltás és a sebességkorlát mellett. A /healthz e middleware
+// előtt van, így monitorozás curl-lel is működik. A Discord/
+// Google stb. link-előnézet eddig is engedélyezett volt.
+// ==========================================
+const BLOCKED_TOOLS = [
+  [/\bcurl\b|libcurl|curl_cffi/i, 'curl'],
+  [/\bwget/i, 'wget'],
+  [/python-requests/i, 'python-requests'],
+  [/python-urllib|urllib/i, 'python-urllib'],
+  [/python\/|aiohttp|httpx|mechanize/i, 'Python szkript'],
+  [/go-http-client/i, 'Go-http-client'],
+  [/libwww-perl/i, 'libwww-perl'],
+  [/httrack/i, 'HTTrack'],
+  [/yt-dlp/i, 'yt-dlp'],
+  [/youtube-dl/i, 'youtube-dl'],
+  [/aria2/i, 'aria2'],
+  [/internet download manager|\bidm\//i, 'IDM'],
+  [/jdownloader/i, 'JDownloader'],
+  [/scrapy/i, 'Scrapy'],
+  [/okhttp/i, 'OkHttp'],
+  [/postman/i, 'Postman'],
+  [/insomnia/i, 'Insomnia'],
+  [/headlesschrome|headless/i, 'Headless Chrome'],
+  [/phantomjs/i, 'PhantomJS'],
+  [/selenium|webdriver|chromedriver|geckodriver/i, 'Selenium/WebDriver'],
+  [/puppeteer/i, 'Puppeteer'],
+  [/playwright/i, 'Playwright'],
+  [/axios|node-fetch|undici/i, 'Node szkript'],
+  [/httpclient|apache-httpclient|java\/|restsharp|reqwest/i, 'programozott HTTP kliens'],
+  [/httpie|powershell|bitsadmin/i, 'parancssori letöltő'],
+  [/sqlmap|nmap|nikto|whatweb|paros|cybergap|webscrab/i, 'sebezhetőség-szkenner'],
+  [/webcopier|site ?ripper|teleport pro|offline explorer|webzip|saveweb2zip/i,
+    'oldalletöltő program'],
+  [/free download manager|downloadmanager|downloader|grabber|\baxel\b/i,
+    'letöltéskezelő'],
+  [/ahrefs|semrush|mj12bot|dotbot|netcraft/i, 'SEO/scraper bot']
+];
+const PREVIEW_BOTS =
+  /discordbot|googlebot|bingbot|facebookexternalhit|twitterbot|telegrambot|whatsapp|slackbot|linkedinbot|applebot/i;
+const ASSET_PATH_RE =
+  /\.(js|mjs|css|png|jpe?g|gif|webp|svg|bmp|avif|mp3|wav|ogg|m4a|flac|mp4|webm|mov|m4v|woff2?|ttf|otf|eot|json|xml|txt|pdf|wasm)$/i;
+
+// Visszaadja a blokkolás okát (eszköz neve), vagy null-t, ha átmehet.
+function blockedToolReason(req) {
+  const ua = req.headers['user-agent'] || '';
+  if (!ua.trim()) return 'üres User-Agent';
+  for (const [pattern, label] of BLOCKED_TOOLS) {
+    if (pattern.test(ua)) return label;
+  }
+  if (PREVIEW_BOTS.test(ua)) return null;
+  if (ua.trim().length < 10) return 'gyanúsan rövid User-Agent';
+
+  // Gyanús fejléc kombináció: böngészőnek látszó UA, de a valódi
+  // böngészőkre jellemző fejlécek hiányoznak (hamisított UA-jú
+  // szkript tipikus jele). Régi böngésző nem esik ki: alkérésnél
+  // referert, oldalnyitásnál Accept + Accept-Language fejlécet küld.
+  const browserLike = /mozilla\//i.test(ua) &&
+    /(chrome\/|safari\/|firefox\/|edg\/|samsungbrowser|opr\/)/i.test(ua);
+  if (!browserLike) return null;
+  const hasSecFetch = ['sec-fetch-site', 'sec-fetch-mode',
+    'sec-fetch-dest', 'sec-fetch-user']
+    .some(name => req.headers[name]);
+  if (hasSecFetch) return null;
+  const hasRefererOrigin = !!(req.headers.referer || req.headers.origin);
+  if (ASSET_PATH_RE.test(req.path)) {
+    if (!hasRefererOrigin) {
+      return 'gyanús fejléc (böngésző UA, de nincs Sec-Fetch/referer)';
+    }
+    return null;
+  }
+  if (!req.path.startsWith('/api/')) {
+    const accept = String(req.headers.accept || '').trim();
+    if ((!accept || accept === '*/*') && !req.headers['accept-language']) {
+      return 'gyanús fejléc (böngésző UA, de nincs Sec-Fetch/Accept-Language)';
+    }
+  }
+  return null;
+}
+
+// Blokkolás naplózása a riasztások szobába, IP+eszköz szerint
+// deduplikálva (30 percenként legfeljebb egy üzenet páronként),
+// hogy egy szkript ne tudja telespammelni a szobát.
+const blockedToolAlertedAt = new Map(); // ip|eszköz -> utolsó riasztás
+async function notifyBlockedTool(ip, tool, req) {
+  const key = `${ip}|${tool}`;
+  const now = Date.now();
+  if (now - (blockedToolAlertedAt.get(key) || 0) < 30 * 60 * 1000) return;
+  blockedToolAlertedAt.set(key, now);
+  if (blockedToolAlertedAt.size > 10000) {
+    for (const [k, at] of blockedToolAlertedAt) {
+      if (now - at > 30 * 60 * 1000) blockedToolAlertedAt.delete(k);
+    }
+  }
+  const ua = String(req.headers['user-agent'] || '')
+    .replace(/[`*_~|]/g, '').slice(0, 200);
+  await postWebhook(ALERT_WEBHOOK, {
+    username: 'Letöltésvédelem',
+    embeds: [{
+      title: 'Letöltő eszköz / bot blokkolva',
+      description: `**IP:** ${ip}\n**Eszköz/program:** ${tool}\n` +
+        `**Oldal:** ${getPublicProtocol(req)}://${getPublicHost(req)}${req.originalUrl}\n` +
+        (ua ? `**User-Agent:** ${ua}\n` : '') +
+        formatDeviceData(ip, req.headers['user-agent'] || ''),
+      color: 0xffa500
+    }]
+  });
+}
+
 // Anti-Scraper Middleware
 app.use((req, res, next) => {
-  const ua = (req.headers['user-agent'] || '').toLowerCase();
-  const forbiddenAgents = [
-    'curl', 'wget', 'python', 'libwww-perl', 'httpclient', 'axios', 'httrack',
-    'webcopier', 'cybergap', 'sqlmap', 'nmap', 'whatweb', 'nikto', 'paros',
-    'webscrab', 'netcraft', 'mj12bot', 'ahrefs', 'semrush', 'dotbot', 'rogue',
-    'go-http-client', 'yt-dlp', 'youtube-dl', 'aria2', 'internet download manager',
-    'idm/', 'free download manager', 'jdownloader', 'axel', 'wget2', 'libcurl',
-    'scrapy', 'okhttp', 'postmanruntime', 'insomnia', 'httpie', 'powershell',
-    'bitsadmin', 'downloadmanager', 'downloader', 'site ripper', 'teleport pro',
-    'offline explorer', 'webzip', 'saveweb2zip', 'grabber'
-  ];
-  if (!ua || forbiddenAgents.some(bot => ua.includes(bot))) {
+  const tool = blockedToolReason(req);
+  if (tool) {
+    const ip = getClientIp(req);
+    notifyBlockedTool(ip, tool, req).catch(e =>
+      console.error('Letöltésvédelem riasztás hiba:', e.message));
     return res.status(403).json({
       error: 'ACCESS_DENIED',
       message: 'A te eszközöd/botod ki van tiltva erről a szerverről.',
-      your_ip: getClientIp(req)
+      your_ip: ip
     });
   }
   next();

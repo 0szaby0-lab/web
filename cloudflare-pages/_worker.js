@@ -13,6 +13,97 @@
 const ORIGIN = 'https://weboldalam-sz4by.onrender.com';
 const ORIGIN_HOST = 'weboldalam-sz4by.onrender.com';
 
+// ==========================================
+// LETÖLTŐ / BOT BLOKKOLÁS (már a proxy előtt)
+// Ismert letöltő eszközök, szkript könyvtárak és headless
+// böngészők 403-at kapnak, el sem jutnak a Render originig.
+// Őszinte korlát: a User-Agent hamisítható, ezért ez csak az
+// egyik réteg a fájlvédelem, az aláírt linkek, a VPN/tiltás és
+// a sebességkorlát mellett. A /healthz kivétel, hogy a külső
+// monitorozás (curl-lel is) működjön. A Discord/Google stb.
+// link-előnézet eddig is engedélyezett volt, azt nem blokkoljuk.
+// Ugyanez a lista fut az origin oldalon is (server.js), hogy a
+// közvetlen Render cím se legyen kerülőút.
+// ==========================================
+const BLOCKED_TOOLS = [
+  [/\bcurl\b|libcurl|curl_cffi/i, 'curl'],
+  [/\bwget/i, 'wget'],
+  [/python-requests/i, 'python-requests'],
+  [/python-urllib|urllib/i, 'python-urllib'],
+  [/python\/|aiohttp|httpx|mechanize/i, 'Python szkript'],
+  [/go-http-client/i, 'Go-http-client'],
+  [/libwww-perl/i, 'libwww-perl'],
+  [/httrack/i, 'HTTrack'],
+  [/yt-dlp/i, 'yt-dlp'],
+  [/youtube-dl/i, 'youtube-dl'],
+  [/aria2/i, 'aria2'],
+  [/internet download manager|\bidm\//i, 'IDM'],
+  [/jdownloader/i, 'JDownloader'],
+  [/scrapy/i, 'Scrapy'],
+  [/okhttp/i, 'OkHttp'],
+  [/postman/i, 'Postman'],
+  [/insomnia/i, 'Insomnia'],
+  [/headlesschrome|headless/i, 'Headless Chrome'],
+  [/phantomjs/i, 'PhantomJS'],
+  [/selenium|webdriver|chromedriver|geckodriver/i, 'Selenium/WebDriver'],
+  [/puppeteer/i, 'Puppeteer'],
+  [/playwright/i, 'Playwright'],
+  [/axios|node-fetch|undici/i, 'Node szkript'],
+  [/httpclient|apache-httpclient|java\/|restsharp|reqwest/i, 'programozott HTTP kliens'],
+  [/httpie|powershell|bitsadmin/i, 'parancssori letöltő'],
+  [/sqlmap|nmap|nikto|whatweb/i, 'sebezhetőség-szkenner'],
+  [/webcopier|site ?ripper|teleport pro|offline explorer|webzip|saveweb2zip/i,
+    'oldalletöltő program'],
+  [/free download manager|downloadmanager|downloader|grabber|\baxel\b/i,
+    'letöltéskezelő'],
+  [/ahrefs|semrush|mj12bot|dotbot|netcraft/i, 'SEO/scraper bot']
+];
+// Link-előnézet botok: eddig is átmehettek (HTML előnézethez).
+const PREVIEW_BOTS =
+  /discordbot|googlebot|bingbot|facebookexternalhit|twitterbot|telegrambot|whatsapp|slackbot|linkedinbot|applebot/i;
+const ASSET_PATH =
+  /\.(js|mjs|css|png|jpe?g|gif|webp|svg|bmp|avif|mp3|wav|ogg|m4a|flac|mp4|webm|mov|m4v|woff2?|ttf|otf|eot|json|xml|txt|pdf|wasm)$/i;
+
+// Visszaadja a blokkolás okát (eszköz neve), vagy null-t, ha átmehet.
+function blockedToolReason(request, url) {
+  if (url.pathname === '/healthz') return null;
+  const ua = request.headers.get('user-agent') || '';
+  if (!ua.trim()) return 'üres User-Agent';
+  for (const [pattern, label] of BLOCKED_TOOLS) {
+    if (pattern.test(ua)) return label;
+  }
+  if (PREVIEW_BOTS.test(ua)) return null;
+  if (ua.trim().length < 10) return 'gyanúsan rövid User-Agent';
+
+  // Gyanús fejléc kombináció: böngészőnek látszó UA, de a valódi
+  // böngészőkre jellemző fejlécek hiányoznak (hamisított UA-jú
+  // szkript tipikus jele). Régi böngésző nem esik ki: alkérésnél
+  // referert, oldalnyitásnál Accept + Accept-Language fejlécet küld.
+  const browserLike = /mozilla\//i.test(ua) &&
+    /(chrome\/|safari\/|firefox\/|edg\/|samsungbrowser|opr\/)/i.test(ua);
+  if (!browserLike) return null;
+  const hasSecFetch = ['sec-fetch-site', 'sec-fetch-mode',
+    'sec-fetch-dest', 'sec-fetch-user']
+    .some(name => request.headers.get(name));
+  if (hasSecFetch) return null;
+  const hasRefererOrigin = !!(request.headers.get('referer') ||
+    request.headers.get('origin'));
+  if (ASSET_PATH.test(url.pathname)) {
+    if (!hasRefererOrigin) {
+      return 'gyanús fejléc (böngésző UA, de nincs Sec-Fetch/referer)';
+    }
+    return null;
+  }
+  if (!url.pathname.startsWith('/api/')) {
+    const accept = (request.headers.get('accept') || '').trim();
+    const acceptLanguage = request.headers.get('accept-language');
+    if ((!accept || accept === '*/*') && !acceptLanguage) {
+      return 'gyanús fejléc (böngésző UA, de nincs Sec-Fetch/Accept-Language)';
+    }
+  }
+  return null;
+}
+
 function clientIpFrom(request) {
   const cfIp = request.headers.get('cf-connecting-ip');
   if (cfIp) return cfIp.trim();
@@ -46,6 +137,21 @@ function rewriteSetCookie(cookie) {
 export default {
   async fetch(request, env) {
     const publicUrl = new URL(request.url);
+
+    // Letöltő/bot blokkolás már itt, a proxy előtt: az ilyen kérés
+    // el sem jut a Render originig. (/healthz kivétel monitorozáshoz.)
+    const blockedReason = blockedToolReason(request, publicUrl);
+    if (blockedReason) {
+      return new Response('403 Forbidden', {
+        status: 403,
+        headers: {
+          'content-type': 'text/plain; charset=utf-8',
+          'cache-control': 'no-store',
+          'x-robots-tag': 'noindex'
+        }
+      });
+    }
+
     const originUrl = new URL(
       publicUrl.pathname + publicUrl.search, ORIGIN);
 

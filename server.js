@@ -1451,7 +1451,7 @@ async function notifyVpnOnce(ip, fullUrl, info) {
   return true;
 }
 
-// Heartbeat végpont: az oldal betöltése után a kliens 15 másodpercenként
+// Heartbeat végpont: az oldal betöltése után a kliens 5 másodpercenként
 // lekérdezi. Így az is észlelhető, ha a látogató közben kapcsolja be a
 // VPN-t (IP váltás). Az ellenőrzés gyorsítótárazott (ip-api elsődleges),
 // ezért nem spammeli a Discordot és nem égeti az észlelési limitet.

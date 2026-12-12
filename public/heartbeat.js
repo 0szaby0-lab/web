@@ -1,5 +1,5 @@
 // Heartbeat: ha a látogató az oldal betöltése közben kapcsolja be a
-// VPN-t, a szerver 15 másodpercenként ellenőrzi az aktuális IP-t.
+// VPN-t, a szerver 5 másodpercenként ellenőrzi az aktuális IP-t.
 // VPN/proxy/Tor észlelésekor átirányít a tiltott oldalra.
 (function () {
   var checking = false;
@@ -31,7 +31,7 @@
     });
   }
 
-  setInterval(checkPresence, 15000);
+  setInterval(checkPresence, 5000);
   document.addEventListener('visibilitychange', function () {
     if (!document.hidden) checkPresence();
   });

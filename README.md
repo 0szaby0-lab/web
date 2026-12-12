@@ -49,7 +49,7 @@ Express alapú weboldal szerver Discord naplózással és IP védelemmel.
   VPN már az első látogatásnál tiltott oldalt kap; időtúllépésnél az oldal
   betölt, és az ellenőrzés háttérben kerül gyorsítótárba.
 - **Heartbeat VPN észlelés**: a fő oldalak (`public/heartbeat.js`)
-  15 másodpercenként lekérdezik a `GET /api/presence` végpontot, így az is
+  5 másodpercenként lekérdezik a `GET /api/presence` végpontot, így az is
   észlelhető, ha a látogató az oldal betöltése közben kapcsolja be a VPN-t
   (IP váltás). VPN/proxy/Tor esetén a kliens a `banned-vpn.html` oldalra
   irányít át, a VPN napló IP-nként egyszer megy ki Discordra. Az

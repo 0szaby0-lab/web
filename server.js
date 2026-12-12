@@ -52,6 +52,14 @@ const LOG_EVERY_VISIT = process.env.LOG_EVERY_VISIT !== 'false'; // alapból min
 // a lekérdezés pedig háttérben befejeződik és gyorsítótárba kerül.
 const GEO_LOG_TIMEOUT_MS = Math.max(1000,
   parseInt(process.env.GEO_LOG_TIMEOUT_MS || '15000', 10) || 15000);
+// Ismeretlen IP-nél az HTML kiszolgálása ennyit vár a geo/VPN
+// ellenőrzésre, hogy VPN esetén már az első látogatásnál tiltott
+// oldalt kapjon. Időtúllépésnél az oldal betölt, az ellenőrzés
+// háttérben befejeződik és gyorsítótárba kerül. 0 = nem vár.
+const VPN_CHECK_TIMEOUT_MS = (() => {
+  const parsed = parseInt(process.env.VPN_CHECK_TIMEOUT_MS || '8000', 10);
+  return Number.isNaN(parsed) ? 8000 : Math.max(0, parsed);
+})();
 // Egy proxy próbálkozás felső időkorlátja a geo lekérdezésnél.
 const GEO_PROXY_ATTEMPT_TIMEOUT_MS = 5000;
 // Csak ennél gyorsabban válaszoló, letesztelt proxyk maradhatnak a
@@ -1406,9 +1414,34 @@ app.use((req, res, next) => {
   next();
 });
 
-// HTML oldalak: azonnali kiszolgálás, a naplózás/ellenőrzés háttérben fut.
-// Ha az IP VPN-nek ismert a gyorsítótárból, azonnal tiltott oldalt kap.
-app.use((req, res, next) => {
+// VPN napló küldése az első észleléskor. Gyorsítótárból ismert VPN IP
+// nem küld újabb naplót, csak tiltott oldalt kap. Fehérlistás IP nem
+// naplózódik VPN-ként.
+async function notifyVpn(ip, fullUrl, info) {
+  if (WHITELISTED_IPS.includes(ip)) {
+    console.log(`🔕 VPN napló kihagyva (fehérlistás IP, ALLOWED_VPN_IPS): ${ip}`);
+    return;
+  }
+  await postWebhook(VPN_WEBHOOK, {
+    username: 'VPN Figyelő',
+    embeds: [{
+      title: 'VPN/proxy vagy TOR!',
+      description: `**Oldal:** ${fullUrl}\n` +
+        (info.vpnProvider ? `**Észlelte:** ${info.vpnProvider}\n` : '') +
+        formatGeoData(info.geo, null, ip),
+      color: 0xff0000
+    }]
+  });
+}
+
+// HTML oldalak: ismert IP-nél azonnali kiszolgálás. Ismeretlen IP-nél
+// megvárjuk a geo/VPN ellenőrzést VPN_CHECK_TIMEOUT_MS ideig, hogy VPN
+// esetén már az első látogatásnál tiltott oldalt kapjon (ne csak
+// frissítéskor). Időtúllépésnél az oldal betölt, az ellenőrzés
+// háttérben befejeződik és gyorsítótárba kerül. Ha az IP VPN-nek ismert
+// a gyorsítótárból, újabb VPN napló nélkül azonnal tiltott oldalt kap
+// (a napló az első észleléskor már kiment).
+app.use(async (req, res, next) => {
   if (req.method !== 'GET' && req.method !== 'HEAD') return next();
   let cleanPath;
   try {
@@ -1430,12 +1463,19 @@ app.use((req, res, next) => {
   const fullUrl = `${req.protocol}://${req.get('host')}${req.originalUrl}`;
   console.log(`👀 HTML látogatás: ${req.method} ${req.path} IP: ${ip || 'ismeretlen'}`);
 
-  if (!MY_IPS.includes(ip) && !WHITELISTED_IPS.includes(ip)) {
-    const cached = getCachedIpInfo(ip);
-    if (cached && cached.vpn) {
-      console.log(`🔕 Látogató napló kihagyva (gyorsítótár szerint VPN, tiltott oldal): ${ip}`);
-      return sendBannedPage(res, 'banned-vpn.html');
-    }
+  const cached = getCachedIpInfo(ip);
+  if (!MY_IPS.includes(ip) && !WHITELISTED_IPS.includes(ip) && cached && cached.vpn) {
+    // Ismert VPN IP: a napló az első észleléskor már kiment, újabb
+    // Discord üzenetet nem küldünk, csak a tiltott oldalt adjuk.
+    countVisit(ip);
+    recordVisitor({
+      time: new Date().toISOString(), ip, page: req.path,
+      country: (cached.geo && cached.geo.country) || null,
+      city: (cached.geo && cached.geo.city) || null,
+      vpn: true
+    });
+    console.log(`🔕 VPN napló kihagyva (ismert VPN IP gyorsítótárból): ${ip}`);
+    return sendBannedPage(res, 'banned-vpn.html');
   }
 
   countVisit(ip);
@@ -1443,13 +1483,58 @@ app.use((req, res, next) => {
     time: new Date().toISOString(), ip, page: req.path,
     country: null, city: null, vpn: null
   });
-  // Háttérben: nem várjuk meg, az oldal azonnal megy.
+
+  // Ismeretlen (nem gyorsítótárazott), nyilvános, nem saját/fehérlistás
+  // IP: megvárjuk az ellenőrzést, hogy VPN már elsőre tiltva legyen.
+  const needsPreCheck = !cached && VPN_CHECK_TIMEOUT_MS > 0 &&
+    !MY_IPS.includes(ip) && !WHITELISTED_IPS.includes(ip) && !isPrivateIp(ip);
+  if (needsPreCheck) {
+    const ipInfoPromise = getIpInfo(ip);
+    let info = null;
+    try {
+      info = await withTimeout(ipInfoPromise, VPN_CHECK_TIMEOUT_MS,
+        'VPN előellenőrzés');
+    } catch (e) {
+      if (e.code === 'ETIMEDOUT') {
+        // Lassú ellenőrzés: az oldal betölt, a lekérdezés háttérben
+        // befejeződik, gyorsítótárba kerül, és a napló is kimegy
+        // (VPN esetén VPN napló, különben látogató napló).
+        console.warn(`⏱️ VPN előellenőrzés időtúllépés (${VPN_CHECK_TIMEOUT_MS} ms), ` +
+          `oldal beengedve, ellenőrzés háttérben folytatódik: ${ip}`);
+        processVisitor(ip, fullUrl, visitor, null, ipInfoPromise).catch(err =>
+          console.error('Látogató feldolgozási hiba:', err.message));
+        return next();
+      }
+      // Egyéb hiba: nem akad el az oldal, geo adat nélkül naplózunk.
+      console.error('VPN előellenőrzési hiba:', e.message);
+      info = { geo: { ip, success: false }, vpn: false, fromCache: false };
+    }
+    if (info && info.vpn) {
+      visitor.country = (info.geo && info.geo.country) || null;
+      visitor.city = (info.geo && info.geo.city) || null;
+      visitor.vpn = true;
+      try {
+        await notifyVpn(ip, fullUrl, info);
+      } catch (e) {
+        console.error('VPN napló küldési hiba:', e.message);
+      }
+      return sendBannedPage(res, 'banned-vpn.html');
+    }
+    // Nem VPN: az oldal megy, a látogató napló a már lekérdezett
+    // adatokkal készül (nincs dupla lekérdezés, nincs dupla napló).
+    processVisitor(ip, fullUrl, visitor, info).catch(e =>
+      console.error('Látogató feldolgozási hiba:', e.message));
+    return next();
+  }
+
+  // Ismert IP / saját / fehérlistás / privát: azonnali kiszolgálás,
+  // a naplózás háttérben fut.
   processVisitor(ip, fullUrl, visitor).catch(e =>
     console.error('Látogató feldolgozási hiba:', e.message));
   next();
 });
 
-async function processVisitor(ip, fullUrl, visitor) {
+async function processVisitor(ip, fullUrl, visitor, precheckedInfo = null, existingPromise = null) {
   if (MY_IPS.includes(ip)) {
     visitor.country = 'Saját';
     console.log(`🔕 Látogató napló kihagyva (saját IP, H_MY_IP): ${ip}`);
@@ -1461,10 +1546,12 @@ async function processVisitor(ip, fullUrl, visitor) {
       `nincs nyilvános X-Forwarded-For): ${ip || 'ismeretlen'}`);
     return;
   }
-  let info;
-  const ipInfoPromise = getIpInfo(ip);
+  let info = precheckedInfo;
+  const ipInfoPromise = existingPromise || (info ? null : getIpInfo(ip));
   try {
-    info = await withTimeout(ipInfoPromise, GEO_LOG_TIMEOUT_MS, 'Geo/VPN lekérdezés');
+    if (!info) {
+      info = await withTimeout(ipInfoPromise, GEO_LOG_TIMEOUT_MS, 'Geo/VPN lekérdezés');
+    }
   } catch (e) {
     // Lassú/halott proxyk: a napló ne késsen perceket. Geo adat nélkül
     // küldjük, a lekérdezés háttérben befejeződik és gyorsítótárba kerül.
@@ -1483,27 +1570,20 @@ async function processVisitor(ip, fullUrl, visitor) {
 
   // Naplózás minden HTML látogatásnál, ahogy eddig. A gyorsítótár csak
   // a geo/VPN API lekérdezéseket spórolja meg, a naplóüzenetet nem nyomja el.
-  // (LOG_EVERY_VISIT=false esetén csak friss lekérdezésnél naplóz.)
-  if (info.fromCache && !LOG_EVERY_VISIT) {
+  // (LOG_EVERY_VISIT=false esetén a látogató napló csak friss
+  // lekérdezésnél megy ki. VPN napló csak az első észleléskor megy ki:
+  // gyorsítótárból ismert VPN IP nem küld újabb naplót.)
+  if (info.fromCache && info.vpn) {
+    console.log(`🔕 VPN napló kihagyva (ismert VPN IP gyorsítótárból): ${ip}`);
+    return;
+  }
+  if (info.fromCache && !LOG_EVERY_VISIT && !info.vpn) {
     console.log(`🔕 Látogató napló kihagyva (gyorsítótár + LOG_EVERY_VISIT=false): ${ip}`);
     return;
   }
 
   if (info.vpn) {
-    if (WHITELISTED_IPS.includes(ip)) {
-      console.log(`🔕 VPN napló kihagyva (fehérlistás IP, ALLOWED_VPN_IPS): ${ip}`);
-    } else {
-      await postWebhook(VPN_WEBHOOK, {
-        username: 'VPN Figyelő',
-        embeds: [{
-          title: 'VPN/proxy vagy TOR!',
-          description: `**Oldal:** ${fullUrl}\n` +
-            (info.vpnProvider ? `**Észlelte:** ${info.vpnProvider}\n` : '') +
-            formatGeoData(info.geo, null, ip),
-          color: 0xff0000
-        }]
-      });
-    }
+    await notifyVpn(ip, fullUrl, info);
   } else {
     await postWebhook(MAIN_WEBHOOK, {
       username: 'Látogató Naplózó',
@@ -1800,7 +1880,7 @@ module.exports = {
   GEO_PROVIDERS, testProxy, isProxyExhausted, selectFastProxies,
   refreshProxyPool, getIpInfo, formatGeoData, enrichGeoData, fetchVpn,
   countryFlagEmoji, timezoneOffsetMinutes, ensureProxyRefill,
-  PROXY_REFRESH_MS, getNextProxyRefreshAt, proxyStatusInfoLines, logProxyStatus,
+  PROXY_REFRESH_MS, VPN_CHECK_TIMEOUT_MS, getNextProxyRefreshAt, proxyStatusInfoLines, logProxyStatus,
   _setVpnFetcherForTest(fn) { vpnFetcher = fn || fetchVpn; },
   _setProxyTesterForTest(fn) { proxyTester = fn || testProxy; },
   _setProxyStateForTest(pool, master) {

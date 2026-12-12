@@ -44,7 +44,10 @@ Express alapú weboldal szerver Discord naplózással és IP védelemmel.
   (45 kérés/perc, kulcs nélkül), proxycheck.io tartalékkal hiba/limit esetén;
   ismert VPN-es IP tiltott oldalt kap, a VPN napló jelzi, melyik
   szolgáltató észlelte. Ha a geo ip-api.com-tól jön, nincs dupla lekérdezés.
-  Az eredmény IP-nként 24 órára gyorsítótárazódik.
+  Az eredmény IP-nként 24 órára gyorsítótárazódik. Ismeretlen IP-nél az
+  oldal megvárja az ellenőrzést (`VPN_CHECK_TIMEOUT_MS`, alap 8 mp), így a
+  VPN már az első látogatásnál tiltott oldalt kap; időtúllépésnél az oldal
+  betölt, és az ellenőrzés háttérben kerül gyorsítótárba.
 - **Külön Discord szobák**: a VPN napló (`B_VPN_WEBHOOK`) és minden tiltási
   esemény (`C_BAN_WEBHOOK`: rossz kombináció, külső támadás, manipulált
   üzenet, admin tiltás/feloldás) külön szobába küldhető; üresen hagyva a
@@ -111,6 +114,7 @@ A régi, előtag nélküli nevek visszafelé kompatibilisen továbbra is működ
 | `IP_CACHE_HOURS` | Geo/VPN gyorsítótár órában (alap: 24) |
 | `LOG_EVERY_VISIT` | Napló minden látogatásnál (alap: true) |
 | `GEO_LOG_TIMEOUT_MS` | A látogató napló legfeljebb ennyi ms-t vár a geo/VPN lekérdezésre (alap: 15000); lassú proxyknál geo adat nélkül megy ki időben |
+| `VPN_CHECK_TIMEOUT_MS` | Ismeretlen IP-nél az oldal ennyi ms-t vár a geo/VPN ellenőrzésre (alap: 8000), hogy VPN már az első látogatásnál tiltva legyen; időtúllépésnél az oldal betölt, az ellenőrzés háttérben gyorsítótárba kerül. Ismert/saját/fehérlistás IP nem vár; `0` esetén nincs várakozás |
 | `PROXY_MAX_MS` | Csak ennél gyorsabb, letesztelt proxyk maradnak a készletben (alap: 2000 ms), sebesség szerint rendezve |
 | `PROXY_TARGET_COUNT` | Legalább ennyi gyors proxy gyűlik össze utánpótlással (alap: 10) |
 | `PROXY_LOW_WATERMARK` | Ez alá csökkenve háttérben proxy utánpótlás indul (alap: 3) |

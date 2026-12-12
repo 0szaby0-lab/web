@@ -1246,8 +1246,11 @@ async function getIpInfo(ip, httpGet) {
 // ==========================================
 // TILTÁS KEZELÉS
 // ==========================================
-const bannedIPs = new Map(); // ip -> lejárat (24 órás tiltás, memóriában)
+const bannedIPs = new Map(); // ip -> lejárat (időszakos tiltás, memóriában)
 const BAN_DURATION_MS = 24 * 60 * 60 * 1000;
+// Oldal használata közben bekapcsolt VPN (heartbeat észlelés): 48 órás
+// tiltás, a szokásos 24 óra duplája.
+const VPN_HEARTBEAT_BAN_MS = 48 * 60 * 60 * 1000;
 
 function isIpBanned(ip) {
   const until = bannedIPs.get(ip);
@@ -1255,8 +1258,16 @@ function isIpBanned(ip) {
   if (Date.now() > until) { bannedIPs.delete(ip); return false; }
   return true;
 }
-function banIp(ip) { bannedIPs.set(ip, Date.now() + BAN_DURATION_MS); }
-function unbanIp(ip) { bannedIPs.delete(ip); }
+function banIp(ip, durationMs = BAN_DURATION_MS) {
+  bannedIPs.set(ip, Date.now() + durationMs);
+}
+function unbanIp(ip) {
+  bannedIPs.delete(ip);
+  // Admin feloldás után újra ellenőrzünk: a gyorsítótárazott VPN
+  // eredmény ne tartsa bent a tiltást a feloldás ellenére.
+  if (typeof ipInfoCache !== 'undefined') ipInfoCache.delete(ip);
+  if (typeof vpnNotifiedIps !== 'undefined') vpnNotifiedIps.delete(ip);
+}
 
 setInterval(() => {
   const now = Date.now();
@@ -1439,6 +1450,9 @@ async function notifyVpn(ip, fullUrl, info, options = {}) {
           'kapcsolta be a VPN-t.\n\n'
         : '') +
         `**Oldal:** ${fullUrl}\n` +
+        (options.banDuration
+          ? `**Tiltás:** ${options.banDuration} (az IP 48 órára tiltva)\n`
+          : '') +
         (info.vpnProvider ? `**Észlelte:** ${info.vpnProvider}\n` : '') +
         formatGeoData(info.geo, null, ip),
       color: 0xff0000
@@ -1457,6 +1471,25 @@ async function notifyVpnOnce(ip, fullUrl, info, options = {}) {
   }
   vpnNotifiedIps.set(ip, Date.now() + IP_CACHE_MS);
   await notifyVpn(ip, fullUrl, info, options);
+  return true;
+}
+
+// Heartbeat VPN észlelés következménye: 48 órás tiltás + VPN napló +
+// tiltás napló. Tiltás alatt ismételt próbálkozás nem hosszabbít és nem
+// küld újabb naplókat (a presence végpont tiltás-ágán tér vissza).
+async function applyHeartbeatVpnBan(ip, fullUrl, info) {
+  if (isIpBanned(ip) || permanentBannedIPs.has(ip)) return false;
+  banIp(ip, VPN_HEARTBEAT_BAN_MS);
+  console.log(`⛔ 48 órás tiltás (VPN bekapcsolása az oldal használata közben): ${ip}`);
+  await notifyVpnOnce(ip, fullUrl, info,
+    { duringUse: true, banDuration: '48 óra' });
+  await notifyBan({
+    ip,
+    reason: 'VPN bekapcsolása az oldal használata közben',
+    duration: '48 óra',
+    geo: info.geo,
+    page: fullUrl
+  });
   return true;
 }
 
@@ -1516,7 +1549,7 @@ app.get('/api/presence', asyncHandler(async (req, res) => {
         `ellenőrzés háttérben folytatódik: ${ip}`);
       ipInfoPromise.then(async done => {
         if (done && done.vpn && !done.fromCache) {
-          await notifyVpnOnce(ip, fullUrl, done, { duringUse: true });
+          await applyHeartbeatVpnBan(ip, fullUrl, done);
         }
       }).catch(err => console.error('Heartbeat háttér hiba:', err.message));
       return res.json({ ok: true, banned: false, pending: true });
@@ -1527,13 +1560,13 @@ app.get('/api/presence', asyncHandler(async (req, res) => {
 
   if (info && info.vpn) {
     try {
-      await notifyVpnOnce(ip, fullUrl, info, { duringUse: true });
+      await applyHeartbeatVpnBan(ip, fullUrl, info);
     } catch (e) {
       console.error('VPN napló küldési hiba:', e.message);
     }
     return res.status(403).json({
-      ok: false, banned: true, reason: 'vpn',
-      redirect: '/banned-vpn.html'
+      ok: false, banned: true, reason: 'vpn', banHours: 48,
+      redirect: '/banned-ip.html'
     });
   }
   return res.json({ ok: true, banned: false });
@@ -1760,7 +1793,7 @@ app.post('/admin/unban/form', express.urlencoded({ extended: true }), (req, res)
   if (!adminAuth(req, res)) return;
   const ip = normalizeIp(req.body.ip);
   unbanIp(ip);
-  notifyBan({ ip, action: 'unban', reason: 'Admin általi feloldás (24 órás tiltás)' });
+  notifyBan({ ip, action: 'unban', reason: 'Admin általi feloldás (időszakos tiltás)' });
   res.send('✅ IP feloldva.');
 });
 app.post('/admin/permanent-ban/form', express.urlencoded({ extended: true }), (req, res) => {
@@ -1804,7 +1837,7 @@ app.post('/admin/api/unban', express.json(), (req, res) => {
     notifyBan({ ip, action: 'unban', reason: 'Admin általi feloldás (végleges tiltás)' });
   } else {
     unbanIp(ip);
-    notifyBan({ ip, action: 'unban', reason: 'Admin általi feloldás (24 órás tiltás)' });
+    notifyBan({ ip, action: 'unban', reason: 'Admin általi feloldás (időszakos tiltás)' });
   }
   res.json({ ok: true });
 });

@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+    <meta http-equiv="Pragma" content="no-cache">
+    <meta http-equiv="Expires" content="0">
+
+    <title>SZABY | RENDSZER AKTÍV</title>
+    
+    <style>
+        html { display: none; background-color: black; }
+    </style>
+
+    <noscript>
+        <meta http-equiv="refresh" content="0; url=https://www.google.com">
+    </noscript>
+
+    <script src="https://cdn.jsdelivr.net/npm/devtools-detector@2.0.14/lib/devtools-detector.min.js"></script>
+
+    <script>
+        // === A. AZONNALI ELLENŐRZÉS ===
+        try {
+            if (sessionStorage.getItem('banned') === 'true') {
+                window.location.replace("https://www.google.com");
+            }
+        } catch(e) {}
+
+        // === B. BÜNTETŐ FÜGGVÉNY (MOST MÁR LINKET IS FOGAD!) ===
+        // Ha nem írsz be linket, alapból a Google-re visz.
+        // Ha beírsz (pl. stoppp('https://pornhub.com')), akkor oda visz.
+        function stoppp(celpont) {
+            try { sessionStorage.setItem('banned', 'true'); } catch(e) {}
+            
+            document.documentElement.innerHTML = ""; 
+            document.documentElement.style.backgroundColor = "black";
+            
+            // Ha van megadva célpont, azt használja, egyébként Google
+            const vegsoLink = celpont || 'https://www.google.com';
+            
+            window.location.replace(vegsoLink);
+        }
+
+        // === C. OLDAL MEGJELENÍTÉSE ===
+        document.addEventListener("DOMContentLoaded", function() {
+            if (!sessionStorage.getItem('banned')) {
+                document.documentElement.style.display = 'block';
+            }
+        });
+        setTimeout(() => {
+            if (!sessionStorage.getItem('banned')) document.documentElement.style.display = 'block';
+        }, 100);
+
+        // === D. INPUT VÉDELEM ===
+        document.onkeydown = function(e) {
+            if (
+                e.keyCode == 123 || // F12
+                (e.ctrlKey && e.keyCode == 'S'.charCodeAt(0)) || // Mentés
+                (e.ctrlKey && e.keyCode == 'U'.charCodeAt(0)) || // Forrás
+                (e.ctrlKey && e.shiftKey && e.keyCode == 'I'.charCodeAt(0)) || 
+                (e.ctrlKey && e.shiftKey && e.keyCode == 'J'.charCodeAt(0)) || 
+                (e.ctrlKey && e.shiftKey && e.keyCode == 'C'.charCodeAt(0))
+            ) {
+                e.preventDefault(); 
+                stoppp('https://www.google.com'); // Billentyűs próbálkozásnál Google
+                return false;
+            }
+        };
+        
+        document.addEventListener('contextmenu', event => event.preventDefault());
+
+        // === E. DEVTOOLS DETEKTOR ===
+        if (typeof devtoolsDetector !== 'undefined') {
+            devtoolsDetector.addListener(function(isOpen) {
+                if (isOpen) stoppp('https://www.google.com'); // DevTools nyitásnál Google
+            });
+            devtoolsDetector.launch();
+        } else {
+            stoppp();
+        }
+
+        // === F. VISSZA GOMB VÉDELEM ===
+        window.addEventListener('pageshow', function(event) {
+            if (event.persisted || sessionStorage.getItem('banned') === 'true') {
+                window.location.reload(); 
+            }
+        });
+    </script>
+
+    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    
+    <link rel="stylesheet" href="/szaby/style.css">
+</head>
+<body>
+
+    <div id="custom-cursor"></div>
+    <div id="starfield-canvas"></div>
+
+    <div id="ui-container">
+        <div class="holo-card grid grid-cols-1 md:grid-cols-2 gap-10">
+            <div class="corner tl"></div><div class="corner tr"></div>
+            <div class="corner bl"></div><div class="corner br"></div>
+
+            <div class="flex flex-col items-center text-center">
+                <div class="profile-img-container mb-6">
+                    <img src="https://i.imgur.com/oO8P5Db.jpeg" class="profile-img">
+                </div>
+                <h1 class="text-6xl font-bold mb-2 glitch" data-text="SZABY">SZABY</h1>
+                <p class="text-[#00f3ff] font-orbitron tracking-widest text-sm mb-6 border-b border-[#00f3ff]/30 pb-2 uppercase">SZINT: 99 // GAMER</p>
+                
+                <div class="flex gap-4 mb-8 flex-wrap justify-center">
+                    <a href="https://discord.gg/RwsFau5YSu" target="_blank" class="cyber-btn w-12 h-12 rounded flex items-center justify-center text-xl"><i class="fab fa-discord"></i></a>
+                    <a href="https://www.instagram.com/0szaby0" target="_blank" class="cyber-btn w-12 h-12 rounded flex items-center justify-center text-xl"><i class="fab fa-instagram"></i></a>
+                    <a href="https://www.tiktok.com/@0_szaby_0" target="_blank" class="cyber-btn w-12 h-12 rounded flex items-center justify-center text-xl"><i class="fab fa-tiktok"></i></a>
+                    <a href="https://youtube.com/@sz4by" target="_blank" class="cyber-btn w-12 h-12 rounded flex items-center justify-center text-xl"><i class="fab fa-youtube"></i></a>
+                    <a href="https://open.spotify.com/user/1180160430" target="_blank" class="cyber-btn w-12 h-12 rounded flex items-center justify-center text-xl"><i class="fab fa-spotify"></i></a>
+                </div>
+
+                <div class="text-left w-full bg-black/40 p-5 rounded-box border-l-2 border-[#ff0055]">
+                    <h3 class="text-[#ff0055] font-bold font-orbitron text-xs mb-2">INFÓ:</h3>
+                    <p class="text-gray-300 text-sm italic leading-relaxed">
+                        "A világ tele van zajjal, de én a saját frekvenciámon élek. Ki nem állhatom a nagyképű embereket, és azokat, akiknek csak üzenetben nagy a szájuk, de a való életben meg sem mernek szólalni. Nálam az üres duma nem ér semmit. Itt csak a tiszta teljesítmény és a gerinces, valódi karakter számít."
+                    </p>
+                </div>
+            </div>
+
+            <div class="flex flex-col gap-5 justify-center">
+                
+                <div class="bg-black/40 p-5 rounded-box border border-white/10 hover:border-[#00f3ff] transition-colors relative overflow-hidden">
+                    <div class="absolute right-0 top-0 p-3 opacity-20"><i class="fas fa-satellite-dish text-5xl text-[#00f3ff]"></i></div>
+                    <h2 class="text-[#00f3ff] font-bold font-orbitron mb-4 text-sm flex items-center gap-2">
+                        <span class="w-2 h-2 bg-[#00f3ff] rounded-full animate-pulse"></span> ÉLŐ KAPCSOLAT
+                    </h2>
+
+                    <div class="flex items-center gap-4 cursor-pointer mb-3" onclick="copyDiscord()">
+                        <div class="relative flex-shrink-0">
+                            <img id="d-avatar" src="https://api.dicebear.com/9.x/avataaars/svg?seed=DiscordBot" class="w-14 h-14 rounded-full bg-gray-800 object-cover border-2 border-[#202225]">
+                            <div id="d-status-dot" class="absolute bottom-0 right-0 w-4 h-4 rounded-full bg-gray-500 border-2 border-black"></div>
+                        </div>
+                        <div class="min-w-0">
+                            <p id="d-name" class="font-bold text-xl text-white truncate">Betöltés...</p>
+                            <div id="d-custom-status" class="text-xs text-gray-400 mt-1 flex items-center gap-1 overflow-hidden"></div>
+                        </div>
+                    </div>
+                    
+                    <div id="activity-list" class="flex flex-col gap-0 border-t border-white/10 pt-2 mt-2">
+                        <p class="text-gray-500 text-xs italic py-2">Adatok betöltése...</p>
+                    </div>
+                </div>
+
+                <div class="bg-black/40 p-5 rounded-box border border-white/10 relative">
+                    <h2 class="text-[#ff0055] font-bold font-orbitron mb-4 text-sm flex items-center gap-2">
+                        <i class="fas fa-music"></i> HÁTTÉRZENE
+                    </h2>
+                    
+                    <div class="flex flex-col gap-2">
+                        <div class="flex items-center justify-between">
+                            <div class="overflow-hidden mr-2">
+                                <p id="track-title" class="font-bold text-white truncate">Neon Blade</p>
+                                <p id="track-artist" class="text-xs text-gray-500 font-mono">PHONK EDITION</p>
+                            </div>
+                            <div class="flex items-center gap-2">
+                                <button id="prev-btn" class="w-8 h-8 rounded-full border border-gray-600 hover:border-[#ff0055] hover:text-[#ff0055] transition-all flex items-center justify-center"><i class="fas fa-step-backward text-xs"></i></button>
+                                <button id="play-btn" class="w-10 h-10 rounded-full border border-[#ff0055] text-[#ff0055] hover:bg-[#ff0055] hover:text-black transition-all flex items-center justify-center"><i class="fas fa-play"></i></button>
+                                <button id="next-btn" class="w-8 h-8 rounded-full border border-gray-600 hover:border-[#ff0055] hover:text-[#ff0055] transition-all flex items-center justify-center"><i class="fas fa-step-forward text-xs"></i></button>
+                            </div>
+                        </div>
+                        
+                        <div class="spotify-bar-container">
+                            <div id="music-bar" class="spotify-bar-fill" style="background-color: #ff0055;"></div>
+                        </div>
+                        <div class="spotify-time-labels">
+                            <span id="current-time">0:00</span>
+                            <span id="total-time">3:20</span>
+                        </div>
+                        
+                        <div class="flex items-center gap-2 mt-3 pt-2 border-t border-white/5">
+                            <button id="mute-btn" class="text-gray-400 hover:text-white transition-colors"><i class="fas fa-volume-up"></i></button>
+                            <input type="range" id="volume-slider" min="0" max="1" step="0.01" value="0.2">
+                        </div>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-2 gap-4">
+                    <div class="text-center p-2 bg-black/20 rounded-box border border-white/5">
+                        <i class="fas fa-users text-[#00f3ff] mb-1"></i>
+                        <p class="text-[10px] text-gray-400 font-orbitron">LÁTOGATÓK</p>
+                        <p id="visit-count" class="font-bold text-white">...</p>
+                    </div>
+                    <div class="text-center p-2 bg-black/20 rounded-box border border-white/5">
+                        <i class="fas fa-clock text-[#ff0055] mb-1"></i>
+                        <p class="text-[10px] text-gray-400 font-orbitron">HELYI IDŐ</p>
+                        <p id="local-clock" class="font-bold text-white">00:00</p>
+                    </div>
+                </div>
+
+            </div>
+        </div>
+    </div>
+
+    <audio id="bg-music"></audio>
+
+    <div id="welcome-overlay">
+        <div class="modal-box">
+            <i class="fas fa-exclamation-triangle text-4xl text-red-500 mb-4 animate-pulse"></i>
+            <h1 class="text-3xl font-orbitron text-white mb-6">BIZTONSÁGI RENDSZER</h1>
+            
+            <div class="text-left bg-red-900/20 p-4 rounded-xl mb-6 border border-red-500/30">
+                <p class="text-red-400 font-bold mb-2 text-sm uppercase"><i class="fas fa-ban mr-2"></i> FIGYELEM!</p>
+                <p class="text-gray-300 text-sm leading-relaxed">
+                    A weboldalon a <strong class="text-white">DevTools (Fejlesztői eszközök)</strong> és a <strong class="text-white">Ctrl billentyűkombinációk</strong> használata biztonsági okokból TILTOTT.
+                </p>
+            </div>
+            
+            <button id="start-btn" class="start-btn">
+                [ SZABÁLYOK ELFOGADÁSA & BELÉPÉS ]
+            </button>
+        </div>
+    </div>
+    
+    <script src="/szaby/script.js" onerror="stoppp('https://www.youtube.com/watch?v=dQw4w9WgXcQ')"></script>
+    
+    <script src="/szaby/extra.js" onerror="stoppp('https://www.pornhub.com')"></script>
+    
+</body>
+</html>

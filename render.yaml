@@ -1,0 +1,26 @@
+services:
+  - type: web
+    name: weboldalam
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: node server.js
+    envVars:
+      - key: MAIN_WEBHOOK
+        sync: false
+      - key: ALERT_WEBHOOK
+        sync: false
+      - key: REPORT_WEBHOOK
+        sync: false
+      - key: PROXY_WEBHOOK
+        sync: false
+      - key: PROXYCHECK_API_KEY
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: COUNTER_API_URL
+        sync: false
+      - key: MY_IP
+        sync: false
+      - key: ALLOWED_VPN_IPS
+        sync: false

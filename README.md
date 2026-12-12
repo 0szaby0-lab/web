@@ -1,0 +1,100 @@
+# Szaby weboldal szerver
+
+Express alapú weboldal szerver Discord naplózással és IP védelemmel.
+
+## Mit tud?
+
+- **Látogató naplózás Discordra**: minden HTML oldalletöltésnél üzenet megy a
+  Discord webhookra a látogató IP-jével, országával, városával, szolgáltatójával.
+  A geo adatokat az ipwhois.app adja, proxyval lekérdezve, hogy a napi limit
+  ne a szerver saját IP-jét terhelje.
+- **Automatikus proxy lista**: a szerver pár óránként friss, ellenőrzött
+  ingyenes proxy listát tölt le, leteszteli a jelölteket, és a leggyorsabb
+  működőt használja „ragadósan". A kézi `proxies.txt` lista is megmarad.
+- **Limit miatti proxyváltás**: a geo lekérdezés (ipwhois) mindig proxyn
+  keresztül megy. Ha egy proxy eléri a napi limitet (HTTP 429 vagy limitre
+  utaló hibaüzenet), a szerver azt a proxyt 24 órára kihagyja, és ugyanazt a
+  látogatói IP-t azonnal a következő proxyval kérdezi le újra — hálózati
+  hiba esetén is így vált, legfeljebb 10 proxyt próbál ki egymás után.
+  Direkt (proxy nélküli) lekérés csak akkor van, ha egyetlen proxy sem
+  működik; ez az `ALLOW_DIRECT_GEO=false` beállítással teljesen kikapcsolható,
+  ilyenkor a napló geo adat nélkül megy ki. A limit miatti váltást a Discord
+  proxy-értesítés is jelzi (spam védelemmel, legfeljebb félóránként).
+- **VPN/proxy ellenőrzés**: proxycheck.io alapján; ismert VPN-es IP tiltott
+  oldalt kap. Az eredmény IP-nként 24 órára gyorsítótárazódik, így a napi
+  limitet nehéz elérni.
+- **IP tiltás**: 24 órás és végleges tiltás admin felületről (`/admin`),
+  jelszóval védve, próbálkozás-korlátozással. Az admin oldalon látszanak a
+  tiltott IP-k és az utolsó látogatók is.
+- **F12 / Ctrl kombináció védelem jelentése**: a böngészőoldali blokkolás
+  eseményei Discordra mennek; sok próbálkozás után 24 órás tiltás jár,
+  manipulált jelentésnél végleges.
+- **Saját látogatószámláló**: ha nincs külső számláló beállítva, a
+  `/api/counter` belső számlálót ad (összes látogatás + mai egyedi látogató).
+- **Állapot végpont**: `GET /healthz` JSON állapot uptimer szolgáltatásoknak.
+- Gyors oldalkiszolgálás: a naplózás háttérben fut, az oldal nem vár az
+  ellenőrzésekre. Tömörítés és böngésző-gyorsítótár a statikus fájlokhoz.
+
+Oldalak: `/` (főoldal), `/freecheats/`, `/uptimer/`, `/admin`.
+
+## Telepítés Renderre (ingyen, bankkártya nélkül)
+
+1. Render dashboard → **New** → **Web Service** (vagy Blueprint a `render.yaml`
+   alapján).
+2. Válaszd ki ezt a GitHub tárolót. Build parancs: `npm install`,
+   Start parancs: `node server.js`, csomag: **Free**.
+3. Az **Environment** fülön add meg a környezeti változókat (lásd lentebb,
+   minta: `.env.example`). A titkokat csak itt add meg, GitHubra soha.
+4. Deploy. A szolgáltatás címe valami ilyesmi lesz:
+   `https://weboldalam.onrender.com`
+
+Fontos: az ingyenes Render szolgáltatás 15 perc tétlenség után elalszik,
+az első látogató kb. egy percet vár az ébredésre. A fájlba mentett adatok
+(végleges tiltások, számláló) újraindításkor/újratelepítéskor elveszhetnek,
+mert az ingyenes csomag fájlrendszere nem állandó.
+
+## Helyi futtatás
+
+```bash
+npm install
+cp .env.example .env   # töltsd ki a saját értékeiddel
+npm start
+```
+
+Node.js 18 vagy újabb kell.
+
+## Környezeti változók
+
+| Változó | Mire való |
+| --- | --- |
+| `MAIN_WEBHOOK` | Discord webhook, látogató napló |
+| `ALERT_WEBHOOK` | Discord webhook, VPN/F12 riasztások |
+| `REPORT_WEBHOOK` | Discord webhook, támadások naplója |
+| `PROXY_WEBHOOK` | Proxy állapot üzenetek (üresen az ALERT-re megy) |
+| `PROXYCHECK_API_KEY` | proxycheck.io kulcs (nélküle 100, ingyenes kulccsal 1000 ellenőrzés/nap) |
+| `ADMIN_PASSWORD` | Admin jelszó; ha nincs beállítva, az admin le van tiltva |
+| `COUNTER_API_URL` | Külső számláló címe; üresen saját számláló fut |
+| `MY_IP` | Saját IP-k vesszővel: nincs napló, nincs tiltás |
+| `ALLOWED_VPN_IPS` | VPN-ről is beengedett IP-k vesszővel |
+| `IP_CACHE_HOURS` | Geo/VPN gyorsítótár órában (alap: 24) |
+| `LOG_EVERY_VISIT` | Napló minden látogatásnál (alap: true) |
+| `PROXY_REFRESH_HOURS` | Automatikus proxy frissítés órában (alap: 6) |
+| `DISABLE_AUTO_PROXY` | `true` esetén csak a kézi `proxies.txt` használata |
+| `ALLOW_DIRECT_GEO` | Alapból `true`: ha egy proxy sem működik, végső esetben direkt geo lekérés. `false` esetén soha nem kérdez proxy nélkül, inkább geo adat nélkül naplóz |
+| `PROXY_LIST_URLS` | Saját proxy lista URL-ek vesszővel |
+| `ALLOWED_ORIGINS` | Jelentő API elfogadott domainei (alap: szaby.is-a.dev) |
+| `TRUST_CLOUDFLARE` | Csak Cloudflare mögött legyen `true` |
+| `TRUST_PROXY_HOPS` | Megbízható proxy ugrások (Renderen alap: 1) |
+| `DATA_DIR` | Adatfájlok mappája (alap: projekt mappa) |
+| `PORT` | Port (hosztingnál automatikus) |
+
+## Proxy lista kézzel
+
+A `proxies.txt` fájlba soronként írhatsz saját proxykat, például:
+
+```
+1.2.3.4:8080
+socks5://5.6.7.8:1080
+```
+
+Ezek az automatikus listával egyesítve használódnak.

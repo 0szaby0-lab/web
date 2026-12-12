@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="hu">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Admin – IP Ban/Unban</title>
+  <style>
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, Ubuntu; background: #0f1115; color: #e8eaf0; margin: 0; padding: 20px; display: flex; justify-content: center; }
+    .wrap { max-width: 760px; width: 100%; }
+    .card { background: #151922; padding: 20px; border-radius: 12px; box-shadow: 0 6px 30px rgba(0,0,0,.4); margin-bottom: 16px; }
+    h1 { font-size: 18px; margin: 0 0 12px; }
+    h2 { font-size: 15px; margin: 0 0 10px; color: #b6bdd1; }
+    label { display: block; margin: 10px 0 4px; font-size: 14px; color: #b6bdd1; }
+    input { width: 100%; padding: 10px; border-radius: 10px; border: 1px solid #2a3142; background: #0f131b; color: #e8eaf0; box-sizing: border-box; }
+    button { margin-top: 12px; width: 100%; padding: 10px; border: 0; border-radius: 10px; background: #5865F2; color: white; font-weight: 600; cursor: pointer; }
+    .row { display: flex; gap: 8px; }
+    .row > button { flex: 1; }
+    .msg { margin-top: 10px; font-size: 14px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #2a3142; word-break: break-all; }
+    th { color: #b6bdd1; }
+    .small-btn { width: auto; margin: 0; padding: 4px 10px; font-size: 12px; background: #2d7d46; }
+    .muted { color: #8a93a8; font-size: 13px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <h1>Admin – IP Ban / Unban</h1>
+      <form id="adminForm">
+        <label>Admin jelszó</label>
+        <input name="password" id="password" type="password" placeholder="Admin jelszó" required>
+        <label>IP cím</label>
+        <input name="ip" placeholder="1.2.3.4">
+        <div class="row">
+          <button type="submit" data-action="ban">IP BAN 24h</button>
+          <button type="submit" data-action="unban">IP UNBAN 24h</button>
+        </div>
+        <div class="row">
+          <button type="submit" data-action="permanent-ban" style="background-color:#d83c3e;">IP VÉGLEGES BAN</button>
+          <button type="submit" data-action="permanent-unban" style="background-color:#2d7d46;">IP VÉGLEGES FELOLDÁS</button>
+        </div>
+      </form>
+      <button id="loadBtn" type="button">Listák betöltése (tiltottak + látogatók)</button>
+      <div class="msg" id="msg"></div>
+    </div>
+
+    <div class="card">
+      <h2>Állapot</h2>
+      <div id="status" class="muted">Add meg a jelszót, és nyomd meg a „Listák betöltése” gombot.</div>
+    </div>
+
+    <div class="card">
+      <h2>Tiltott IP-k (24 órás)</h2>
+      <div id="banned24h" class="muted">–</div>
+    </div>
+
+    <div class="card">
+      <h2>Véglegesen tiltott IP-k</h2>
+      <div id="bannedPermanent" class="muted">–</div>
+    </div>
+
+    <div class="card">
+      <h2>Utolsó látogatók</h2>
+      <div id="visitors" class="muted">–</div>
+    </div>
+  </div>
+
+  <script>
+    const form = document.getElementById('adminForm');
+    const msg = document.getElementById('msg');
+    const passwordInput = document.getElementById('password');
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const action = e.submitter?.dataset?.action || 'ban';
+      msg.textContent = 'Küldés...';
+      const body = new URLSearchParams(new FormData(form));
+      const url = action === 'ban' ? '/admin/ban/form' :
+        action === 'unban' ? '/admin/unban/form' :
+        action === 'permanent-ban' ? '/admin/permanent-ban/form' : '/admin/permanent-unban/form';
+      const r = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body
+      });
+      msg.textContent = await r.text();
+      if (r.ok) loadStatus();
+    });
+
+    function el(tag, text) {
+      const node = document.createElement(tag);
+      node.textContent = text ?? '';
+      return node;
+    }
+
+    function banTable(container, rows, type) {
+      container.textContent = '';
+      if (!rows.length) { container.textContent = 'Nincs tiltott IP.'; return; }
+      const table = document.createElement('table');
+      const head = document.createElement('tr');
+      head.append(el('th', 'IP'), el('th', type === 'permanent' ? '' : 'Lejárat'), el('th', ''));
+      table.append(head);
+      for (const row of rows) {
+        const tr = document.createElement('tr');
+        tr.append(el('td', row.ip), el('td', row.until ? new Date(row.until).toLocaleString() : ''));
+        const td = document.createElement('td');
+        const btn = el('button', 'Feloldás');
+        btn.className = 'small-btn';
+        btn.onclick = async () => {
+          const r = await fetch('/admin/api/unban', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ password: passwordInput.value, ip: row.ip, type })
+          });
+          msg.textContent = r.ok ? '✅ Feloldva: ' + row.ip : await r.text();
+          if (r.ok) loadStatus();
+        };
+        td.append(btn);
+        tr.append(td);
+        table.append(tr);
+      }
+      container.append(table);
+    }
+
+    async function loadStatus() {
+      msg.textContent = 'Betöltés...';
+      const r = await fetch('/admin/api/status', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: passwordInput.value })
+      });
+      if (!r.ok) { msg.textContent = await r.text(); return; }
+      const data = await r.json();
+      msg.textContent = '✅ Betöltve.';
+      document.getElementById('status').textContent =
+        'Verzió: ' + data.version +
+        ' · Futásidő: ' + Math.floor(data.uptimeSeconds / 60) + ' perc' +
+        ' · Összes látogatás: ' + data.counter.totalVisits +
+        ' · Mai egyedi látogató: ' + data.counter.uniqueToday;
+      banTable(document.getElementById('banned24h'), data.banned24h, 'temp');
+      banTable(document.getElementById('bannedPermanent'),
+        data.bannedPermanent.map(ip => ({ ip })), 'permanent');
+
+      const visitorsDiv = document.getElementById('visitors');
+      visitorsDiv.textContent = '';
+      if (!data.visitors.length) { visitorsDiv.textContent = 'Még nincs látogató.'; return; }
+      const table = document.createElement('table');
+      const head = document.createElement('tr');
+      head.append(el('th', 'Idő'), el('th', 'IP'), el('th', 'Oldal'), el('th', 'Hely'), el('th', 'VPN'));
+      table.append(head);
+      for (const v of data.visitors) {
+        const tr = document.createElement('tr');
+        tr.append(
+          el('td', new Date(v.time).toLocaleTimeString()),
+          el('td', v.ip),
+          el('td', v.page),
+          el('td', [v.country, v.city].filter(Boolean).join(', ') || '…'),
+          el('td', v.vpn === null ? '…' : (v.vpn ? 'IGEN' : 'nem'))
+        );
+        table.append(tr);
+      }
+      visitorsDiv.append(table);
+    }
+
+    document.getElementById('loadBtn').addEventListener('click', loadStatus);
+  </script>
+</body>
+</html>

@@ -21,7 +21,6 @@
         <meta http-equiv="refresh" content="0; url=https://www.google.com">
     </noscript>
 
-    <script src="https://cdn.jsdelivr.net/npm/devtools-detector@2.0.14/lib/devtools-detector.min.js"></script>
 
     <script>
         // === VÉDELEM: téves átirányítás nélkül ===
@@ -63,38 +62,10 @@
         document.addEventListener('contextmenu', function(event) { event.preventDefault(); });
 
         // === DEVTOOLS DETEKTOR ===
-        // CDN betöltési hiba SOHA nem irányít át: ilyenkor ez a védelem
-        // csendben kimarad. Érintős/mobil eszközön a méret alapú jelzés
-        // téves lehet, ezért ott nem büntetünk. Asztali gépen is csak
-        // tartós jel büntet: ha a pozitív jelzés 1,5 másodpercig fennáll
-        // anélkül, hogy zárt állapotot jelezne a detektor.
-        (function() {
-            var touchDevice = false;
-            try {
-                touchDevice = (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) ||
-                    (navigator.maxTouchPoints > 0 && Math.min(screen.width, screen.height) < 900);
-            } catch(e) {}
-            if (touchDevice) return;
-            if (typeof devtoolsDetector === 'undefined') return;
-            var confirmTimer = null;
-            try {
-                devtoolsDetector.addListener(function(isOpen, detail) {
-                    // Ismert mobil/iOS téves jelzésforrás kizárva.
-                    if (detail && detail.checkerName === 'function-to-string') return;
-                    if (isOpen) {
-                        if (confirmTimer) return;
-                        confirmTimer = setTimeout(function() {
-                            confirmTimer = null;
-                            stoppp('https://www.google.com');
-                        }, 1500);
-                    } else if (confirmTimer) {
-                        clearTimeout(confirmTimer);
-                        confirmTimer = null;
-                    }
-                });
-                devtoolsDetector.launch();
-            } catch(e) { /* detektor hiba nem büntet */ }
-        })();
+        // A saját /devtools-guard.js több független jelet mér, mobilon és
+        // külön lapon csatolt DevTools esetén is. Egyetlen téves jel vagy
+        // külső CDN hiba nem irányíthat át; csak megerősített jel büntet.
+        window.__szabyDevtoolsPunish = stoppp;
 
         // === VISSZA GOMB / BFCACHE ===
         // Csak egyszer töltünk újra, hogy a szerver döntsön; hurok nincs,
@@ -105,6 +76,7 @@
             }
         });
     </script>
+    <script src="/devtools-guard.js?v=20261213-kiwi-separate-tab"></script>
 
     <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">

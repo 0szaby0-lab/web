@@ -93,6 +93,13 @@ Express alapú weboldal szerver Discord naplózással és IP védelemmel.
 - **F12 / Ctrl kombináció védelem jelentése**: a böngészőoldali blokkolás
   eseményei Discordra mennek; sok próbálkozás után 24 órás tiltás jár,
   manipulált jelentésnél végleges.
+- **DevTools észlelés**: a saját `public/devtools-guard.js` mobilon is fut,
+  és a külön lapon/ablakban, de az oldalhoz csatolt DevTools-t is több
+  független jellel keresi (konzolcsapdák, konzol- és worker-időzítés,
+  debugger-megállás, asztali gépen dokkolt méret). Külső CDN-től nem függ,
+  egyetlen téves jel nem irányít át; csak megerősített jelzés büntet.
+  Korlát: kikapcsolt breakpointok és a konzol-mellékhatásokat elrejtő
+  böngésző esetén nincs 100%-os webes észlelés.
 - **Saját látogatószámláló**: ha nincs külső számláló beállítva, a
   `/api/counter` belső számlálót ad (összes látogatás + mai egyedi látogató).
 - **Állapot végpont**: `GET /healthz` JSON állapot uptimer szolgáltatásoknak.

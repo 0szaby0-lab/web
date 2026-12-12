@@ -55,13 +55,22 @@ if (acceptButton) {
   };
 }
 function isDesktop() {
-  return window.innerWidth > 768;
+  var coarse = false;
+  try { coarse = window.matchMedia && window.matchMedia("(pointer: coarse)").matches; } catch (e) {}
+  return window.innerWidth > 768 && !coarse;
 }
 if (isDesktop()) {
+  var devtoolsSizeHits = 0;
   setInterval(() => {
-    const _0xf1f092 = 160;
-    if (window.outerWidth - window.innerWidth > _0xf1f092 || window.outerHeight - window.innerHeight > _0xf1f092) {
-      window.location.href = "https://www.google.com/hibaoldal.html";
+    const threshold = 160;
+    if (window.outerWidth - window.innerWidth > threshold || window.outerHeight - window.innerHeight > threshold) {
+      devtoolsSizeHits++;
+      // Csak tartós, három egymást követő jel büntet (zoom/oldalsáv nem).
+      if (devtoolsSizeHits >= 3) {
+        window.location.href = "https://www.google.com/hibaoldal.html";
+      }
+    } else {
+      devtoolsSizeHits = 0;
     }
   }, 1000);
 }

@@ -24,70 +24,84 @@
     <script src="https://cdn.jsdelivr.net/npm/devtools-detector@2.0.14/lib/devtools-detector.min.js"></script>
 
     <script>
-        // === A. AZONNALI ELLENŐRZÉS ===
-        try {
-            if (sessionStorage.getItem('banned') === 'true') {
-                window.location.replace("https://www.google.com");
-            }
-        } catch(e) {}
+        // === VÉDELEM: téves átirányítás nélkül ===
+        // A szerver már beengedte az oldalt, ezért egy beragadt kliens
+        // jelölés nem büntethet újra. A tiltásról a szerver dönt.
+        try { sessionStorage.removeItem('banned'); } catch(e) {}
+        var szabyPunished = false;
 
-        // === B. BÜNTETŐ FÜGGVÉNY (MOST MÁR LINKET IS FOGAD!) ===
-        // Ha nem írsz be linket, alapból a Google-re visz.
-        // Ha beírsz (pl. stoppp('https://pornhub.com')), akkor oda visz.
         function stoppp(celpont) {
+            if (szabyPunished) return;
+            szabyPunished = true;
             try { sessionStorage.setItem('banned', 'true'); } catch(e) {}
-            
-            document.documentElement.innerHTML = ""; 
+            document.documentElement.innerHTML = "";
             document.documentElement.style.backgroundColor = "black";
-            
-            // Ha van megadva célpont, azt használja, egyébként Google
-            const vegsoLink = celpont || 'https://www.google.com';
-            
-            window.location.replace(vegsoLink);
+            window.location.replace(celpont || 'https://www.google.com');
         }
 
-        // === C. OLDAL MEGJELENÍTÉSE ===
+        // Az oldal mindig megjelenik; a jelölés nem rejtheti el.
         document.addEventListener("DOMContentLoaded", function() {
-            if (!sessionStorage.getItem('banned')) {
-                document.documentElement.style.display = 'block';
-            }
+            document.documentElement.style.display = 'block';
         });
-        setTimeout(() => {
-            if (!sessionStorage.getItem('banned')) document.documentElement.style.display = 'block';
+        setTimeout(function() {
+            document.documentElement.style.display = 'block';
         }, 100);
 
-        // === D. INPUT VÉDELEM ===
+        // === INPUT VÉDELEM (valódi billentyűkombináció büntet) ===
         document.onkeydown = function(e) {
+            var key = (e.key || '').toLowerCase();
             if (
-                e.keyCode == 123 || // F12
-                (e.ctrlKey && e.keyCode == 'S'.charCodeAt(0)) || // Mentés
-                (e.ctrlKey && e.keyCode == 'U'.charCodeAt(0)) || // Forrás
-                (e.ctrlKey && e.shiftKey && e.keyCode == 'I'.charCodeAt(0)) || 
-                (e.ctrlKey && e.shiftKey && e.keyCode == 'J'.charCodeAt(0)) || 
-                (e.ctrlKey && e.shiftKey && e.keyCode == 'C'.charCodeAt(0))
+                e.keyCode == 123 || key === 'f12' ||
+                ((e.ctrlKey || e.metaKey) && (key === 's' || key === 'u')) ||
+                ((e.ctrlKey || e.metaKey) && e.shiftKey && (key === 'i' || key === 'j' || key === 'c'))
             ) {
-                e.preventDefault(); 
-                stoppp('https://www.google.com'); // Billentyűs próbálkozásnál Google
+                e.preventDefault();
+                stoppp('https://www.google.com');
                 return false;
             }
         };
-        
-        document.addEventListener('contextmenu', event => event.preventDefault());
+        document.addEventListener('contextmenu', function(event) { event.preventDefault(); });
 
-        // === E. DEVTOOLS DETEKTOR ===
-        if (typeof devtoolsDetector !== 'undefined') {
-            devtoolsDetector.addListener(function(isOpen) {
-                if (isOpen) stoppp('https://www.google.com'); // DevTools nyitásnál Google
-            });
-            devtoolsDetector.launch();
-        } else {
-            stoppp();
-        }
+        // === DEVTOOLS DETEKTOR ===
+        // CDN betöltési hiba SOHA nem irányít át: ilyenkor ez a védelem
+        // csendben kimarad. Érintős/mobil eszközön a méret alapú jelzés
+        // téves lehet, ezért ott nem büntetünk. Asztali gépen is csak
+        // tartós jel büntet: ha a pozitív jelzés 1,5 másodpercig fennáll
+        // anélkül, hogy zárt állapotot jelezne a detektor.
+        (function() {
+            var touchDevice = false;
+            try {
+                touchDevice = (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) ||
+                    (navigator.maxTouchPoints > 0 && Math.min(screen.width, screen.height) < 900);
+            } catch(e) {}
+            if (touchDevice) return;
+            if (typeof devtoolsDetector === 'undefined') return;
+            var confirmTimer = null;
+            try {
+                devtoolsDetector.addListener(function(isOpen, detail) {
+                    // Ismert mobil/iOS téves jelzésforrás kizárva.
+                    if (detail && detail.checkerName === 'function-to-string') return;
+                    if (isOpen) {
+                        if (confirmTimer) return;
+                        confirmTimer = setTimeout(function() {
+                            confirmTimer = null;
+                            stoppp('https://www.google.com');
+                        }, 1500);
+                    } else if (confirmTimer) {
+                        clearTimeout(confirmTimer);
+                        confirmTimer = null;
+                    }
+                });
+                devtoolsDetector.launch();
+            } catch(e) { /* detektor hiba nem büntet */ }
+        })();
 
-        // === F. VISSZA GOMB VÉDELEM ===
+        // === VISSZA GOMB / BFCACHE ===
+        // Csak egyszer töltünk újra, hogy a szerver döntsön; hurok nincs,
+        // mert friss betöltésnél az esemény nem persisted.
         window.addEventListener('pageshow', function(event) {
-            if (event.persisted || sessionStorage.getItem('banned') === 'true') {
-                window.location.reload(); 
+            if (event.persisted && !szabyPunished) {
+                window.location.reload();
             }
         });
     </script>
@@ -225,9 +239,9 @@
         </div>
     </div>
     
-    <script src="/szaby/script.js" onerror="stoppp('https://www.youtube.com/watch?v=dQw4w9WgXcQ')"></script>
+    <script src="/szaby/script.js"></script>
     
-    <script src="/szaby/extra.js" onerror="stoppp('https://www.pornhub.com')"></script>
+    <script src="/szaby/extra.js"></script>
     
 </body>
 </html>

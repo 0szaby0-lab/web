@@ -14,7 +14,11 @@
 // böngészőtől lehetőleg független jelekből (fizikai képernyő,
 // normalizált GPU, rendszer betűtípusok, időzóna/nyelv, CPU/RAM,
 // platform/modell, kijelző, érintés, média eszközök), hogy másik
-// böngészőben is felismerhető legyen a tiltott eszköz.
+// böngészőben is felismerhető legyen a tiltott eszköz. A szerver
+// tanuló eszközprofilt és valószínűségi pontozást is használ:
+// stabil jelek (képernyő, érintőpontok, időzóna, nyelv, platform,
+// színskála/HDR, magok) és környezeti jelek (város/ISP/alhálózat)
+// együtt döntenek, ha GPU/font másik böngészőben eltér vagy hiányzik.
 (function () {
   var checking = false;
   var stopped = false;
@@ -800,6 +804,12 @@
       d.maxTouchPoints = navigator.maxTouchPoints;
       d.touch = (navigator.maxTouchPoints || 0) > 0 ||
         'ontouchstart' in window;
+      // Színskála/HDR külön mezőként is: az okos eszközprofil
+      // böngészők között ezeket hasonlítja össze.
+      d.colorGamut = window.matchMedia('(color-gamut: rec2020)').matches
+        ? 'rec2020'
+        : window.matchMedia('(color-gamut: p3)').matches ? 'p3' : 'srgb';
+      d.hdr = window.matchMedia('(dynamic-range: high)').matches;
       var conn = navigator.connection ||
         navigator.mozConnection || navigator.webkitConnection;
       if (conn) {

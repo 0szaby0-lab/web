@@ -238,23 +238,52 @@ internettel/IP-ről se lehessen belépni, amíg a tiltás tart:
    tér el. Ha a GPU vagy a betűtípusok összehasonlítható és eltér,
    a hardver profil nem blokkol, így azonos modellű másik eszköz
    eltérő GPU/font jellel nem blokkolódik tévesen.
-4. Másik IP-ről érkező tiltott eszköz/session tiltott oldalt kap
+4. **Tanuló eszközprofil + valószínűségi pontozás** másik
+   böngészőre: minden látogatáskor session/IP/eszközazonosító
+   alapján gyűjtjük és egyesítjük az eszköz profilváltozatait több
+   böngészőből is (IP alapján csak kompatibilis jelekkel, hogy
+   ugyanazon IP mögötti másik eszköz ne olvadjon bele). Tiltáskor az
+   összes ismert profilváltozat és környezeti jel (ország/város/
+   régió/ISP) tiltás alá kerül. Másik böngészőben — ahol a GPU
+   maszkolva vagy más formában jöhet, a fontlista eltérhet, RAM/
+   modell hiányozhat, canvas/audio eltér — valószínűségi pontozás
+   dönt 100 pontból: fizikai képernyő+pixelarány (18), érintőpontok
+   (5), időzóna (7), nyelv (5), platform (6), színskála/HDR (5),
+   CPU magok (8), RAM (6), GPU (12), GPU gyártó (4), GPU korlátok
+   (6), betűtípusok (8), modell (8), plusz környezeti pontok
+   (ország 4, régió 3, város 10, ISP/hálózat 8, IP-alhálózat 3–8,
+   tiltás óta eltelt idő 1–5, összesen legfeljebb 30). Blokkoláshoz
+   legalább 68 összpont, 42 eszközpont, képernyő+időzóna+nyelv
+   egyezés, legalább két további stabil jel, és környezeti kapu
+   kell: legalább 14 környezeti pont, közte város, ISP vagy /24
+   alhálózat egyezés. GPU/font eltérés vagy hiány nem vétó, de
+   környezeti megerősítés nélkül nem blokkolunk: azonos modellű
+   másik eszköz másik városból/ISP-től beengedést kap. Közeli
+   egyezésnél (legalább 50 összpont vagy 42 eszközpont) a
+   riasztások szobába pontszám, egyező/eltérő jelek és a döntés
+   (blokkolva/beengedve) megy, eszköz+IP+döntésenként egyszer.
+5. Másik IP-ről érkező tiltott eszköz/session tiltott oldalt kap
    hátralévő idővel és okkal, a tiltás naplóba pedig „Tiltott eszköz
    próbált belépni másik IP-ről” üzenet megy, eszköz+IP páronként
    egyszer. A `heartbeat.js` verzióparaméterrel és `no-cache`
    fejléccel megy ki, hogy régi, eszközadatot még nem küldő verzió ne
    ragadjon a böngésző gyorsítótárában.
-5. Az admin felületen látszanak a tiltott eszközök és feloldhatók;
+6. Az admin felületen látszanak a tiltott eszközök és feloldhatók;
    az IP feloldása az eszköz- és sessiontiltást is oldja, és fordítva.
-6. Saját/fehérlistás IP eszköze nem kerül eszköz tiltás alá, és
+7. Saját/fehérlistás IP eszköze nem kerül eszköz tiltás alá, és
    saját/fehérlistás IP-ről nem blokkol az eszköz tiltás.
 
 Korlát őszintén: 100%-os eszközazonosítás weben nincs, másik
-böngésző a legnehezebb eset. Ha a másik böngésző elfedi vagy más
-formában adja a GPU-t, eltérően érzékeli a rendszer betűtípusokat,
-vagy több hardver jelet nem ad ki, a hardver profil nem blokkol.
-Azonos modellű eszközök hardver jelei is erősen hasonlíthatnak;
-ha minden kötelező és megerősítő jelük megegyezik, weben nem
-különböztethetők meg megbízhatóan. Az eszköz tiltások memóriában
-vannak, szerver újrainduláskor törlődnek (mint az időszakos IP
-tiltások).
+böngésző a legnehezebb eset. Az okos profil GPU/font eltérés
+mellett is blokkol, de környezeti megerősítést kér: ha az eszköz
+másik városból és másik ISP-ről, másik böngészőből jön vissza,
+és tárolt azonosító sincs, beengedheti (közeli egyezés riasztással),
+mert ugyanez a jelszett azonos modellű másik eszköztől is jöhetne.
+Azonos modellű eszközök jelei erősen hasonlíthatnak; ugyanabból a
+városból/ISP-től érkező azonos modell tévesen is blokkolódhat, ha
+minden stabil jele egyezik — a riasztás pontszáma ilyenkor segít
+admin feloldással korrigálni. Geo adat hiányában a környezeti
+pontok egy része nem szerezhető meg. Az eszköz tiltások és tanuló
+profilok memóriában vannak, szerver újrainduláskor törlődnek (mint
+az időszakos IP tiltások), élesítés után a tesztet újra kell
+futtatni.

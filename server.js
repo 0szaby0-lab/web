@@ -275,7 +275,7 @@ function sanitizeClientDevice(raw) {
     model: 60, platform: 40, platformVersion: 30, architecture: 30,
     bitness: 10, uaFullVersion: 30, gpu: 100, gpuVendor: 60,
     language: 40, languages: 120, timezone: 60, orientation: 30,
-    networkType: 20, navigatorPlatform: 40
+    networkType: 20, navigatorPlatform: 40, colorGamut: 20
   };
   for (const [key, maxLen] of Object.entries(textFields)) {
     const v = cleanDeviceText(raw[key], maxLen);
@@ -305,6 +305,7 @@ function sanitizeClientDevice(raw) {
   if (typeof raw.touch === 'boolean') out.touch = raw.touch;
   if (typeof raw.mobile === 'boolean') out.mobile = raw.mobile;
   if (typeof raw.saveData === 'boolean') out.saveData = raw.saveData;
+  if (typeof raw.hdr === 'boolean') out.hdr = raw.hdr;
   return Object.keys(out).length ? out : null;
 }
 
@@ -1594,7 +1595,13 @@ function unbanIp(ip) {
 //    hálózat stb.) komponensenként hash-t küld; nyers ujjlenyomat adat
 //    nem kerül sem tárolásra, sem Discord naplóba. Azonosító hiányában
 //    (adattörlés/inkognitó) csak erős, többjeles egyezés blokkol.
-// 3. Külön hardver profil a böngészőtől lehetőleg független jelekből
+// 3. Tanuló eszközprofil + valószínűségi pontozás másik böngészőre:
+//    minden látogatáskor session/IP alapján gyűjtjük a profil-
+//    változatokat, tiltáskor mindegyik tiltás alá kerül. Másik
+//    böngészőben stabil eszközjelek és környezeti jelek (város/ISP/
+//    alhálózat/idő) együtt döntenek; GPU/font eltérés nem vétó, de
+//    környezeti megerősítés nélkül nem blokkolunk.
+// 4. Külön hardver profil a böngészőtől lehetőleg független jelekből
 //    (fizikai képernyő, normalizált GPU, rendszer betűtípusok,
 //    időzóna/nyelv, CPU/RAM, platform, kijelző, érintés, média
 //    eszközök). Másik böngészőben a canvas/audio/UA/hanglista eltérhet,
@@ -1801,6 +1808,447 @@ function fingerprintMatchScore(a, b) {
   result.strong = result.generalStrong || result.hardwareStrong;
   return result;
 }
+
+// ==========================================
+// TANULÓ ESZKÖZPROFIL + VALÓSZÍNŰSÉGI PONTOZÁS
+// Androidon Chrome/Samsung/Firefox között a GPU maszkolva vagy más
+// formában jöhet, a fontlista eltérhet, RAM/modell hiányozhat, a
+// canvas/audio pedig böngészőnként más. Ezért minden látogatáskor
+// session/IP/eszközazonosító alapján tanuljuk az eszköz profil-
+// változatait (több böngészőből is), tiltáskor pedig az összes ismert
+// változat tiltás alá kerül. Másik böngészőben valószínűségi pontozás
+// dönt: stabil eszközjelek + környezeti jelek (város/ISP/alhálózat/
+// tiltás óta eltelt idő). GPU/font eltérés vagy hiány nem vétó, de
+// környezeti megerősítés nélkül (másik város és ISP) nem blokkolunk,
+// hogy azonos modellű másik eszköz ne blokkolódjon tévesen.
+// ==========================================
+const learnedDeviceProfiles = new Map();
+let learnedProfileSeq = 0;
+const LEARNED_PROFILE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const SMART_SIGNAL_WEIGHTS = {
+  screen: 18, touch: 5, timezone: 7, language: 5, platform: 6,
+  display: 5, cores: 8, memory: 6, gpu: 12, gpuVendor: 4,
+  gpuCaps: 6, fonts: 8, model: 8
+};
+const SMART_SIGNAL_LABELS = {
+  screen: 'fizikai képernyő+pixelarány', touch: 'érintőpontok',
+  timezone: 'időzóna', language: 'nyelv', platform: 'platform',
+  display: 'színskála/HDR', cores: 'CPU magok', memory: 'RAM',
+  gpu: 'GPU', gpuVendor: 'GPU gyártó', gpuCaps: 'GPU korlátok',
+  fonts: 'betűtípusok', model: 'modell'
+};
+function normalizeSmartText(value) {
+  return String(value || '').normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ').trim().replace(/\s+/g, ' ');
+}
+function smartGpuText(value) {
+  let text = String(value || '').toLowerCase();
+  const angle = text.match(/angle\s*\((.*)\)\s*$/);
+  if (angle) text = angle[1];
+  text = text
+    .replace(/\b(direct3d|opengl es|opengl|vulkan|metal)\s*\d+(\.\d+)*\b/g, ' ')
+    .replace(/\b(direct3d|opengl es|opengl|vulkan|metal|angle|renderer|graphics|tm)\b/g, ' ')
+    .replace(/\b(qualcomm|arm|apple|intel|nvidia|amd|google|samsung|mediatek|imagination technologies)\b/g, ' ')
+    .replace(/\b\d+(\.\d+){2,}\b/g, ' ');
+  const tokens = [...new Set(normalizeSmartText(text).split(' ').filter(Boolean))];
+  // Maszkolt/általános GPU (pl. Firefox „Generic Renderer”) nem jel.
+  if (!tokens.length || tokens.every(t =>
+    ['generic', 'renderer', 'unknown', 'masked', 'webgl', 'gpu'].includes(t))) {
+    return null;
+  }
+  return tokens.join(' ');
+}
+function smartGpuVendor(client) {
+  const text = `${(client && client.gpuVendor) || ''} ${(client && client.gpu) || ''}`.toLowerCase();
+  for (const vendor of ['qualcomm', 'arm', 'apple', 'intel', 'nvidia',
+    'amd', 'google', 'samsung', 'mediatek', 'imagination']) {
+    if (text.includes(vendor)) return vendor;
+  }
+  if (/adreno/.test(text)) return 'qualcomm';
+  if (/mali/.test(text)) return 'arm';
+  if (/xclipse/.test(text)) return 'samsung';
+  if (/powervr/.test(text)) return 'imagination';
+  return null;
+}
+function smartPlatformText(client, userAgent) {
+  const ua = String(userAgent || '');
+  const raw = `${ua} ${(client && client.platform) || ''} ${(client && client.navigatorPlatform) || ''}`.toLowerCase();
+  let os = null;
+  if (/android/.test(raw)) os = 'android';
+  else if (/iphone|ipad|ipod|ios/.test(raw)) os = 'ios';
+  else if (/windows|win32|win64/.test(raw)) os = 'windows';
+  else if (/macintosh|mac os|macintel/.test(raw)) os = 'macos';
+  else if (/cros|chrome os/.test(raw)) os = 'chromeos';
+  else if (/linux/.test(raw)) os = 'linux';
+  if (!os) return null;
+  let form = 'desktop';
+  if (/ipad|tablet/.test(raw) || (os === 'android' && !/mobile/.test(raw) &&
+      client && client.mobile === false)) form = 'tablet';
+  else if (/iphone|ipod|mobile/.test(raw) || (client && client.mobile === true)) form = 'mobile';
+  else if (os === 'android' || os === 'ios') form = 'mobile';
+  let arch = '';
+  if (/aarch64|arm64|armv8|armv9/.test(raw)) arch = 'arm64';
+  else if (/x86_64|amd64|win64|x64/.test(raw)) arch = 'x64';
+  else if (/armv7|\barm\b/.test(raw)) arch = 'arm';
+  else if (/i686|i386|x86/.test(raw)) arch = 'x86';
+  return [os, form, arch].filter(Boolean).join('|');
+}
+function smartSignalsFromDevice(clientDevice, fingerprint, userAgent) {
+  const client = sanitizeClientDevice(clientDevice) || {};
+  const fp = sanitizeFingerprint(fingerprint) || {};
+  const out = {};
+  if (client.screenWidth && client.screenHeight && client.pixelRatio) {
+    const dims = [client.screenWidth, client.screenHeight]
+      .map(v => Math.round(v * client.pixelRatio)).sort((a, b) => a - b);
+    out.screen = `${dims[0]}x${dims[1]}@${Math.round(client.pixelRatio * 1000) / 1000}`;
+  } else if (fp.hwScreen) out.screen = `fp:${fp.hwScreen}`;
+  if (typeof client.maxTouchPoints === 'number') out.touch = String(Math.round(client.maxTouchPoints));
+  else if (typeof client.touch === 'boolean') out.touch = client.touch ? 'touch' : 'none';
+  if (client.timezone) out.timezone = normalizeSmartText(client.timezone);
+  const language = String(client.language || (client.languages || '').split(',')[0] || '')
+    .trim().toLowerCase();
+  if (language) out.language = language;
+  else if (fp.hwLocale) out.language = `fp:${fp.hwLocale}`;
+  const platform = smartPlatformText(client, userAgent);
+  if (platform) out.platform = platform;
+  else if (fp.hwPlatform) out.platform = `fp:${fp.hwPlatform}`;
+  if (client.colorGamut || typeof client.hdr === 'boolean' || client.colorDepth) {
+    out.display = [normalizeSmartText(client.colorGamut || ''),
+      typeof client.hdr === 'boolean' ? `hdr:${client.hdr ? 1 : 0}` : '',
+      client.colorDepth ? `depth:${Math.round(client.colorDepth)}` : '']
+      .filter(Boolean).join('|');
+  } else if (fp.hwDisplay || fp.display) out.display = `fp:${fp.hwDisplay || fp.display}`;
+  if (client.cpuCores) out.cores = String(Math.round(client.cpuCores));
+  else if (fp.hwCores) out.cores = `fp:${fp.hwCores}`;
+  if (client.deviceMemory) out.memory = String(client.deviceMemory);
+  else if (fp.hwMemory) out.memory = `fp:${fp.hwMemory}`;
+  const gpu = smartGpuText(client.gpu);
+  if (gpu) out.gpu = gpu;
+  else if (fp.hwGpu) out.gpu = `fp:${fp.hwGpu}`;
+  const vendor = smartGpuVendor(client);
+  if (vendor) out.gpuVendor = vendor;
+  else if (fp.hwGpuVendor) out.gpuVendor = `fp:${fp.hwGpuVendor}`;
+  if (fp.hwGpuCaps) out.gpuCaps = `fp:${fp.hwGpuCaps}`;
+  if (fp.hwFonts || fp.fonts) out.fonts = `fp:${fp.hwFonts || fp.fonts}`;
+  const model = normalizeSmartText(client.model || '');
+  if (model && model.length >= 3) out.model = model;
+  else if (fp.hwModel) out.model = `fp:${fp.hwModel}`;
+  return Object.keys(out).length ? out : null;
+}
+function sanitizeGeoContext(ip, geo) {
+  if (!geo || typeof geo !== 'object') return null;
+  const asnMatch = String(geo.as || geo.asn || '').match(/AS\s*(\d+)/i);
+  const ctx = {
+    ip: ip || geo.ip || null,
+    country: normalizeSmartText(geo.country || geo.countryCode || ''),
+    region: normalizeSmartText(geo.regionName || geo.region || ''),
+    city: normalizeSmartText(geo.city || ''),
+    isp: normalizeSmartText(geo.isp || ''),
+    org: normalizeSmartText(geo.org || ''),
+    asn: asnMatch ? `as${asnMatch[1]}` : normalizeSmartText(geo.asn || ''),
+    seenAt: Date.now()
+  };
+  return (ctx.country || ctx.city || ctx.isp || ctx.org || ctx.asn) ? ctx : null;
+}
+function geoContextForIp(ip, geo) {
+  if (geo) return sanitizeGeoContext(ip, geo);
+  const cached = ip && typeof getCachedIpInfo === 'function'
+    ? getCachedIpInfo(ip) : null;
+  return cached && !cached.vpn ? sanitizeGeoContext(ip, cached.geo) : null;
+}
+function ipSubnet(ip, bits) {
+  const parts = String(ip || '').split('.');
+  if (parts.length !== 4 || parts.some(p => !/^\d+$/.test(p))) return null;
+  return bits === 24 ? parts.slice(0, 3).join('.') : parts.slice(0, 2).join('.');
+}
+function smartContextScore(current, bannedContexts, bannedIps, bannedAt, now = Date.now()) {
+  const result = { score: 0, matched: [], city: false, isp: false, subnet: false };
+  const contexts = bannedContexts instanceof Map
+    ? [...bannedContexts.values()] : (bannedContexts || []);
+  let best = null;
+  if (current) {
+    for (const ctx of contexts) {
+      if (!ctx) continue;
+      let score = 0;
+      const matched = [];
+      if (current.country && ctx.country && current.country === ctx.country) {
+        score += 4; matched.push('ország');
+      }
+      if (current.region && ctx.region && current.region === ctx.region) {
+        score += 3; matched.push('régió');
+      }
+      if (current.city && ctx.city && current.city === ctx.city) {
+        score += 10; matched.push('város');
+      }
+      const ispMatch = (current.isp && ctx.isp && current.isp === ctx.isp) ||
+        (current.org && ctx.org && current.org === ctx.org) ||
+        (current.asn && ctx.asn && current.asn === ctx.asn) ||
+        (current.isp && ctx.org && current.isp === ctx.org) ||
+        (current.org && ctx.isp && current.org === ctx.isp);
+      if (ispMatch) { score += 8; matched.push('ISP/hálózat'); }
+      if (!best || score > best.score) {
+        best = { score, matched, city: matched.includes('város'), isp: !!ispMatch };
+      }
+    }
+  }
+  if (best) {
+    result.score += best.score;
+    result.matched.push(...best.matched);
+    result.city = best.city;
+    result.isp = best.isp;
+  }
+  const currentIp = current && current.ip;
+  if (currentIp) {
+    let subnetScore = 0;
+    for (const bannedIp of bannedIps || []) {
+      if (!bannedIp || bannedIp === currentIp) continue;
+      if (ipSubnet(currentIp, 24) && ipSubnet(currentIp, 24) === ipSubnet(bannedIp, 24)) {
+        subnetScore = Math.max(subnetScore, 8);
+      } else if (ipSubnet(currentIp, 16) && ipSubnet(currentIp, 16) === ipSubnet(bannedIp, 16)) {
+        subnetScore = Math.max(subnetScore, 3);
+      }
+    }
+    if (subnetScore) {
+      result.score += subnetScore;
+      result.subnet = subnetScore >= 8;
+      result.matched.push(subnetScore >= 8 ? 'IP /24 alhálózat' : 'IP /16 alhálózat');
+    }
+  }
+  if (bannedAt) {
+    const ageMs = Math.max(0, now - bannedAt);
+    const recency = ageMs <= 60 * 60 * 1000 ? 5
+      : ageMs <= 24 * 60 * 60 * 1000 ? 3
+      : ageMs <= 48 * 60 * 60 * 1000 ? 1 : 0;
+    if (recency) {
+      result.score += recency;
+      result.matched.push('tiltás óta eltelt idő');
+    }
+  }
+  result.score = Math.min(30, result.score);
+  return result;
+}
+function smartDeviceMatchScore(signals, variantSignals, context = null,
+  bannedContexts = null, bannedIps = [], bannedAt = null, now = Date.now()) {
+  const result = {
+    score: 0, deviceScore: 0, contextScore: 0, matched: [],
+    mismatched: [], contextMatched: [], strong: false, near: false,
+    probabilistic: true
+  };
+  if (!signals || !variantSignals) return result;
+  for (const [key, weight] of Object.entries(SMART_SIGNAL_WEIGHTS)) {
+    if (!signals[key] || !variantSignals[key]) continue;
+    // GPU pontos egyezésnél a gyártó nem duplázza a pontot; maszkolt
+    // vagy eltérő GPU-nál a gyártó még megerősíthet.
+    if (key === 'gpuVendor' && signals.gpu && variantSignals.gpu &&
+        signals.gpu === variantSignals.gpu) continue;
+    if (signals[key] === variantSignals[key]) {
+      result.deviceScore += weight;
+      result.matched.push(key);
+    } else {
+      result.mismatched.push(key);
+    }
+  }
+  const ctx = smartContextScore(context, bannedContexts, bannedIps, bannedAt, now);
+  result.contextScore = ctx.score;
+  result.contextMatched = ctx.matched;
+  result.score = Math.min(100, result.deviceScore + result.contextScore);
+  const matched = new Set(result.matched);
+  const core = ['screen', 'timezone', 'language'].every(k => matched.has(k));
+  const support = ['touch', 'platform', 'display', 'cores']
+    .filter(k => matched.has(k)).length;
+  // Környezeti kapu: város, ISP vagy /24 alhálózat közül legalább egy
+  // kell, és összesen legalább 14 környezeti pont. Így azonos modellű
+  // másik eszköz másik városból/ISP-től nem blokkolódik, ugyanaz az
+  // eszköz másik böngészőből ugyanabból a városból viszont igen,
+  // akkor is, ha GPU/font hiányzik vagy eltér.
+  result.strong = core && support >= 2 && result.matched.length >= 6 &&
+    result.deviceScore >= 42 && result.contextScore >= 14 &&
+    (ctx.city || ctx.isp || ctx.subnet) && result.score >= 68;
+  result.near = !result.strong &&
+    (result.score >= 50 || result.deviceScore >= 42);
+  result.context = ctx;
+  return result;
+}
+function deviceVariantKey(variant) {
+  const fpHash = fingerprintOverallHash(variant && variant.fingerprint);
+  const signalText = Object.entries((variant && variant.signals) || {})
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([k, v]) => `${k}:${v}`).join('|');
+  return crypto.createHash('sha256')
+    .update(`${fpHash || ''}|${signalText}`).digest('hex');
+}
+function addDeviceVariant(list, variant) {
+  if (!variant || (!variant.fingerprint && !variant.signals)) return list;
+  const clean = {
+    fingerprint: sanitizeFingerprint(variant.fingerprint),
+    signals: variant.signals || null,
+    firstSeen: variant.firstSeen || Date.now(),
+    lastSeen: variant.lastSeen || Date.now(),
+    count: variant.count || 1
+  };
+  if (!clean.fingerprint && !clean.signals) return list;
+  const key = deviceVariantKey(clean);
+  const existing = list.find(v => deviceVariantKey(v) === key);
+  if (existing) {
+    existing.lastSeen = Math.max(existing.lastSeen || 0, clean.lastSeen);
+    existing.count = (existing.count || 1) + (clean.count || 1);
+    if (clean.fingerprint) {
+      existing.fingerprint = { ...(existing.fingerprint || {}), ...clean.fingerprint };
+    }
+    if (clean.signals) existing.signals = { ...(existing.signals || {}), ...clean.signals };
+  } else {
+    list.push(clean);
+  }
+  if (list.length > 12) {
+    list.sort((a, b) => (b.lastSeen || 0) - (a.lastSeen || 0));
+    list.length = 12;
+  }
+  return list;
+}
+function mergeDeviceVariants(target, source) {
+  for (const variant of source || []) addDeviceVariant(target, variant);
+  return target;
+}
+function mergeGeoContexts(target, source) {
+  const entries = source instanceof Map ? source.entries()
+    : Object.entries(source || {});
+  for (const [ip, ctx] of entries) {
+    if (ip && ctx) target.set(ip, { ...(target.get(ip) || {}), ...ctx, ip });
+  }
+  return target;
+}
+function pruneLearnedProfiles(now = Date.now()) {
+  for (const [id, profile] of learnedDeviceProfiles) {
+    if (now > profile.expires) learnedDeviceProfiles.delete(id);
+  }
+  if (learnedDeviceProfiles.size > 5000) {
+    const oldest = [...learnedDeviceProfiles.values()]
+      .sort((a, b) => (a.lastSeen || 0) - (b.lastSeen || 0));
+    for (const profile of oldest.slice(0, learnedDeviceProfiles.size - 5000)) {
+      learnedDeviceProfiles.delete(profile.id);
+    }
+  }
+}
+function profilesCompatibleWithSignals(profile, signals) {
+  if (!signals || !profile.variants.length) return true;
+  return profile.variants.some(variant => {
+    const score = smartDeviceMatchScore(signals, variant.signals);
+    const coreMismatch = ['screen', 'timezone', 'language', 'platform', 'touch']
+      .filter(k => score.mismatched.includes(k)).length;
+    return score.deviceScore >= 30 && coreMismatch <= 1;
+  });
+}
+// Tanuló profil: session/eszközazonosító pontosan összeköt, IP alapján
+// csak kompatibilis jelekkel egyesítünk (ugyanazon IP mögött több
+// eszköz is lehet, pl. háztartás/NAT). Így Chrome és Firefox változata
+// ugyanahhoz a profilhoz kerül, másik eszközé nem olvad bele tévesen.
+function learnDeviceProfile({ ip = null, sessionId = null, deviceIdHash = null,
+  fingerprint = null, clientDevice = null, userAgent = '', geo = null,
+  signals = null } = {}) {
+  const cleanFingerprint = sanitizeFingerprint(fingerprint);
+  const smartSignals = signals || smartSignalsFromDevice(
+    clientDevice, cleanFingerprint, userAgent);
+  if (!ip && !sessionId && !deviceIdHash) return null;
+  if (!cleanFingerprint && !smartSignals && !geo) return null;
+  pruneLearnedProfiles();
+  const candidates = [];
+  for (const profile of learnedDeviceProfiles.values()) {
+    const exact = (sessionId && profile.sessionIds.has(sessionId)) ||
+      (deviceIdHash && profile.deviceIdHashes.has(deviceIdHash));
+    const sameIp = ip && profile.ips.has(ip);
+    if (exact || (sameIp && profilesCompatibleWithSignals(profile, smartSignals))) {
+      candidates.push(profile);
+    }
+  }
+  let profile = candidates[0] || null;
+  if (!profile) {
+    profile = {
+      id: `profile-${++learnedProfileSeq}`,
+      ips: new Set(), sessionIds: new Set(), deviceIdHashes: new Set(),
+      variants: [], contexts: new Map(),
+      createdAt: Date.now(), lastSeen: Date.now(),
+      expires: Date.now() + LEARNED_PROFILE_TTL_MS
+    };
+    learnedDeviceProfiles.set(profile.id, profile);
+  }
+  for (const other of candidates.slice(1)) {
+    for (const v of other.ips) profile.ips.add(v);
+    for (const v of other.sessionIds) profile.sessionIds.add(v);
+    for (const v of other.deviceIdHashes) profile.deviceIdHashes.add(v);
+    mergeDeviceVariants(profile.variants, other.variants);
+    mergeGeoContexts(profile.contexts, other.contexts);
+    learnedDeviceProfiles.delete(other.id);
+  }
+  if (ip) profile.ips.add(ip);
+  if (sessionId) profile.sessionIds.add(sessionId);
+  if (deviceIdHash) profile.deviceIdHashes.add(deviceIdHash);
+  if (cleanFingerprint || smartSignals) {
+    addDeviceVariant(profile.variants, {
+      fingerprint: cleanFingerprint, signals: smartSignals
+    });
+  }
+  const ctx = sanitizeGeoContext(ip, geo);
+  if (ctx && ip) profile.contexts.set(ip, ctx);
+  profile.lastSeen = Date.now();
+  profile.expires = Date.now() + LEARNED_PROFILE_TTL_MS;
+  return profile;
+}
+function learnedProfilesForBan({ ip = null, sessionId = null,
+  deviceIdHash = null, fingerprint = null, signals = null } = {}) {
+  pruneLearnedProfiles();
+  const out = [];
+  for (const profile of learnedDeviceProfiles.values()) {
+    const exact = (sessionId && profile.sessionIds.has(sessionId)) ||
+      (deviceIdHash && profile.deviceIdHashes.has(deviceIdHash));
+    const sameIp = ip && profile.ips.has(ip);
+    const fpStrong = fingerprint && profile.variants.some(variant =>
+      variant.fingerprint &&
+      fingerprintMatchScore(fingerprint, variant.fingerprint).strong);
+    const smartCompatible = signals &&
+      profilesCompatibleWithSignals(profile, signals);
+    if (exact || fpStrong || (sameIp && (!signals || smartCompatible))) {
+      out.push(profile);
+    }
+  }
+  return out;
+}
+async function notifyNearDeviceMatch(ip, fullUrl, near, userAgent) {
+  if (!near || !near.entry || !near.score) return false;
+  const entry = near.entry;
+  if (!entry.alertNotified) entry.alertNotified = new Set();
+  const decision = near.banned ? 'blokkolva' : 'beengedve';
+  const key = `${near.key}|${ip}|${decision}|${near.score.score}`;
+  if (entry.alertNotified.has(key)) return false;
+  entry.alertNotified.add(key);
+  const matched = near.score.matched
+    .map(k => SMART_SIGNAL_LABELS[k] || k).join(', ') || 'nincs';
+  const mismatched = near.score.mismatched
+    .map(k => SMART_SIGNAL_LABELS[k] || k).join(', ') || 'nincs';
+  const context = near.score.contextMatched.join(', ') || 'nincs';
+  await postWebhook(ALERT_WEBHOOK, {
+    username: 'Eszköz Védelem',
+    embeds: [{
+      title: near.banned
+        ? '🧠 Okos eszközprofil egyezés — blokkolva'
+        : '⚠️ Közeli eszközprofil egyezés — beengedve',
+      description:
+        `**IP-cím:** ${ip}\n` +
+        `**Döntés:** ${decision}\n` +
+        `**Pontszám:** ${near.score.score}/100 ` +
+        `(eszköz: ${near.score.deviceScore}, környezet: ${near.score.contextScore})\n` +
+        `**Egyező jelek:** ${matched}\n` +
+        `**Eltérő jelek:** ${mismatched}\n` +
+        `**Környezeti egyezés:** ${context}\n` +
+        `**Oldal:** ${fullUrl}\n` +
+        formatDeviceData(ip, userAgent),
+      color: near.banned ? 0xff0000 : 0xffa500,
+      timestamp: new Date().toISOString()
+    }]
+  });
+  return true;
+}
+
 // Szerver oldali ujjlenyomat komponens a kérés fejléceiből: Client
 // Hints márkák verzió nélkül, mobil/platform jel, Accept-Language
 // elsődleges nyelvei és verzió nélküli User-Agent. Inkognitóban is
@@ -1848,7 +2296,8 @@ function getDeviceBanEntry(key) {
 // a másik bejegyzés továbbra is blokkolhatna.
 function banDevice({
   deviceIdHash, fingerprint, ip, until, reason, permanent = false,
-  sessionId = null
+  sessionId = null, clientDevice = null, userAgent = '', geo = null,
+  signals = null
 }) {
   if (ip && (MY_IPS.includes(ip) || WHITELISTED_IPS.includes(ip) || isPrivateIp(ip))) {
     return null;
@@ -1879,7 +2328,8 @@ function banDevice({
   const entry = {
     until: 0, reason: '', ips: new Set(), fingerprint: null,
     notified: new Set(), permanent: false, deviceIdHash: null,
-    sessionIds: new Set()
+    sessionIds: new Set(), variants: [], contexts: new Map(),
+    alertNotified: new Set(), profileIds: new Set(), bannedAt: null
   };
   for (const matchingKey of matchingKeys) {
     const old = bannedDevices.get(matchingKey);
@@ -1896,6 +2346,14 @@ function banDevice({
     if (old.fingerprint) {
       entry.fingerprint = { ...(entry.fingerprint || {}), ...old.fingerprint };
     }
+    mergeDeviceVariants(entry.variants, old.variants);
+    mergeGeoContexts(entry.contexts, old.contexts);
+    for (const alertKey of old.alertNotified || []) entry.alertNotified.add(alertKey);
+    for (const profileId of old.profileIds || []) entry.profileIds.add(profileId);
+    if (old.bannedAt) {
+      entry.bannedAt = entry.bannedAt
+        ? Math.min(entry.bannedAt, old.bannedAt) : old.bannedAt;
+    }
     if (matchingKey !== key) bannedDevices.delete(matchingKey);
   }
 
@@ -1908,6 +2366,36 @@ function banDevice({
   if (cleanFingerprint) {
     entry.fingerprint = { ...(entry.fingerprint || {}), ...cleanFingerprint };
   }
+  // Tanuló profil összes ismert változata tiltás alá kerül: ha az
+  // eszköz korábban Chrome-ból és Firefoxból is járt itt ugyanazzal a
+  // sessionnel/IP-vel, mindkét böngésző profilváltozata bekerül.
+  const cachedDevice = ip ? getDeviceInfo(ip) : null;
+  const effectiveClient = clientDevice || (cachedDevice && cachedDevice.client) || null;
+  const effectiveUa = userAgent || (cachedDevice && cachedDevice.userAgent) || '';
+  const smartSignals = signals || smartSignalsFromDevice(
+    effectiveClient, cleanFingerprint, effectiveUa);
+  const learned = learnedProfilesForBan({
+    ip, sessionId, deviceIdHash, fingerprint: cleanFingerprint,
+    signals: smartSignals
+  });
+  for (const profile of learned) {
+    entry.profileIds.add(profile.id);
+    for (const profileIp of profile.ips) entry.ips.add(profileIp);
+    for (const profileSession of profile.sessionIds) entry.sessionIds.add(profileSession);
+    if (!entry.deviceIdHash && profile.deviceIdHashes.size) {
+      entry.deviceIdHash = [...profile.deviceIdHashes][0];
+    }
+    mergeDeviceVariants(entry.variants, profile.variants);
+    mergeGeoContexts(entry.contexts, profile.contexts);
+  }
+  if (cleanFingerprint || smartSignals) {
+    addDeviceVariant(entry.variants, {
+      fingerprint: cleanFingerprint, signals: smartSignals
+    });
+  }
+  const ctx = geoContextForIp(ip, geo);
+  if (ctx && ip) entry.contexts.set(ip, ctx);
+  if (!entry.bannedAt) entry.bannedAt = Date.now();
   bannedDevices.set(key, entry);
   return { key, ...entry };
 }
@@ -1920,7 +2408,8 @@ function banDeviceForIp(ip, until, reason, permanent = false) {
   if (!info || (!info.deviceIdHash && !info.fingerprint)) return null;
   return banDevice({
     deviceIdHash: info.deviceIdHash, fingerprint: info.fingerprint,
-    ip, until, reason, permanent
+    ip, until, reason, permanent,
+    clientDevice: info.client || null, userAgent: info.userAgent || ''
   });
 }
 function banPermanentIp(ip, reason = '') {
@@ -1967,25 +2456,83 @@ function unbanDevicesForIp(ip) {
 }
 // Tiltott eszköz ellenőrzése: előbb tartós azonosító, utána erős
 // ujjlenyomat egyezés. Saját/fehérlistás IP-ről nem blokkolunk.
-function checkDeviceBan(ip, deviceId, fingerprint) {
-  if (ip && (MY_IPS.includes(ip) || WHITELISTED_IPS.includes(ip))) return null;
+function checkDeviceBanDetailed(ip, deviceId, fingerprint, options = {}) {
+  if (ip && (MY_IPS.includes(ip) || WHITELISTED_IPS.includes(ip))) {
+    return { ban: null, near: null };
+  }
   if (validDeviceId(deviceId)) {
     const key = hashDeviceId(deviceId);
     const entry = getDeviceBanEntry(key);
-    if (entry) return { key, entry, match: 'azonosító' };
+    if (entry) return { ban: { key, entry, match: 'azonosító' }, near: null };
   }
   const fp = sanitizeFingerprint(fingerprint);
-  if (fp) {
-    for (const [key, entry] of [...bannedDevices.entries()]) {
-      const active = getDeviceBanEntry(key);
-      if (!active || !active.fingerprint) continue;
-      const score = fingerprintMatchScore(fp, active.fingerprint);
-      if (score.strong) {
-        return { key, entry: active, match: 'ujjlenyomat', score };
+  const cachedDevice = ip ? getDeviceInfo(ip) : null;
+  const signals = options.signals || smartSignalsFromDevice(
+    options.clientDevice || (cachedDevice && cachedDevice.client) || null,
+    fp, options.userAgent || (cachedDevice && cachedDevice.userAgent) || '');
+  const context = options.geoContext || geoContextForIp(ip, options.geo);
+  let bestNear = null;
+  for (const [key, entry] of [...bannedDevices.entries()]) {
+    const active = getDeviceBanEntry(key);
+    if (!active) continue;
+    const variants = active.variants && active.variants.length
+      ? active.variants
+      : (active.fingerprint ? [{ fingerprint: active.fingerprint, signals: null }] : []);
+    for (const variant of variants) {
+      if (fp && variant.fingerprint) {
+        const score = fingerprintMatchScore(fp, variant.fingerprint);
+        if (score.strong) {
+          // Csak hardver profil egyezik, canvas/audio eltér (másik
+          // böngésző vagy azonos modellű másik eszköz): ilyenkor
+          // környezeti megerősítés is kell a blokkoláshoz, különben
+          // azonos modell másik városból/ISP-től tévesen blokkolódna.
+          // Horgonyos általános egyezés (ugyanaz a böngésző,
+          // inkognitó) környezet nélkül is blokkol.
+          if (score.hardwareStrong && !score.generalStrong) {
+            const smart = signals && variant.signals
+              ? smartDeviceMatchScore(signals, variant.signals, context,
+                  active.contexts, [...(active.ips || [])], active.bannedAt,
+                  options.now || Date.now())
+              : null;
+            if (smart && smart.strong) {
+              return {
+                ban: { key, entry: active, match: 'okos eszközprofil', score: smart },
+                near: { key, entry: active, score: smart, banned: true }
+              };
+            }
+            if (smart && smart.near &&
+                (!bestNear || smart.score > bestNear.score.score)) {
+              bestNear = { key, entry: active, score: smart, banned: false };
+            }
+          } else {
+            return {
+              ban: { key, entry: active, match: 'ujjlenyomat', score },
+              near: null
+            };
+          }
+        }
+      }
+      if (signals && variant.signals) {
+        const score = smartDeviceMatchScore(
+          signals, variant.signals, context, active.contexts,
+          [...(active.ips || [])], active.bannedAt, options.now || Date.now());
+        const candidate = { key, entry: active, score, banned: score.strong };
+        if (score.strong) {
+          return {
+            ban: { key, entry: active, match: 'okos eszközprofil', score },
+            near: candidate
+          };
+        }
+        if (score.near && (!bestNear || score.score > bestNear.score.score)) {
+          bestNear = candidate;
+        }
       }
     }
   }
-  return null;
+  return { ban: null, near: bestNear };
+}
+function checkDeviceBan(ip, deviceId, fingerprint, options = {}) {
+  return checkDeviceBanDetailed(ip, deviceId, fingerprint, options).ban;
 }
 // Tiltott eszköz belépési kísérletének naplózása, eszköz+IP páronként
 // egyszer, hogy ne spammeljen a Discord.
@@ -2223,6 +2770,19 @@ function rememberSessionDeviceIdentity(req, deviceIdentity, ip = null) {
       ...(found.entry.fingerprint || {}), ...fingerprint
     };
   }
+  if (identity.clientDevice) found.entry.clientDevice = identity.clientDevice;
+  if (identity.userAgent) found.entry.userAgent = String(identity.userAgent).slice(0, 500);
+  const learnedProfile = learnDeviceProfile({
+    ip: ip || found.entry.originalIp || found.entry.currentIp,
+    sessionId: found.id,
+    deviceIdHash: found.entry.deviceIdHash,
+    fingerprint: found.entry.fingerprint,
+    clientDevice: identity.clientDevice || found.entry.clientDevice || null,
+    userAgent: identity.userAgent || found.entry.userAgent || '',
+    geo: identity.geo || null,
+    signals: identity.signals || null
+  });
+  if (learnedProfile) found.entry.profileId = learnedProfile.id;
   bindDeviceIdentityToActiveBans({
     ip,
     session: found,
@@ -2371,6 +2931,7 @@ setInterval(() => {
   for (const [ip, entry] of deviceInfoCache) if (now > entry.expires) deviceInfoCache.delete(ip);
   for (const [id, entry] of visitorSessions) if (now > entry.expires) visitorSessions.delete(id);
   for (const [key, entry] of bannedDevices) if (!entry.permanent && now > entry.until) bannedDevices.delete(key);
+  pruneLearnedProfiles(now);
 }, 60 * 60 * 1000).unref?.();
 
 // Végleges tiltások fájlban (DATA_DIR/banned-permanent-ips.json)
@@ -2815,7 +3376,9 @@ async function handlePresence(req, res) {
     : null;
   const deviceIdentity = {
     deviceIdHash: deviceId ? hashDeviceId(deviceId) : null,
-    fingerprint
+    fingerprint,
+    clientDevice,
+    userAgent
   };
   if (deviceId) setDeviceCookie(req, res, deviceId);
   rememberDeviceInfo(ip, userAgent, clientDevice, deviceIdentity);
@@ -2833,6 +3396,10 @@ async function handlePresence(req, res) {
   if (sessionBeforeTouch) {
     rememberSessionDeviceIdentity(req, deviceIdentity, ip);
   } else {
+    learnDeviceProfile({
+      ip, deviceIdHash: deviceIdentity.deviceIdHash, fingerprint,
+      clientDevice, userAgent
+    });
     bindDeviceIdentityToActiveBans({
       ip,
       deviceIdHash: deviceIdentity.deviceIdHash,
@@ -2855,9 +3422,47 @@ async function handlePresence(req, res) {
   }
   // Tiltott eszköz másik IP-ről: azonosító vagy erős ujjlenyomat
   // egyezés alapján blokkolunk a hátralévő időre.
-  const deviceBan = checkDeviceBan(ip, deviceId, fingerprint);
+  // Okos profilhoz környezeti jel kell: ha van tiltott eszköz, a
+  // jelenlegi IP geo-ját (gyorsítótárból vagy lekérdezve) is bevonjuk
+  // a döntésbe. VPN IP geo-ja nem számít környezetnek.
+  let presenceInfo = getCachedIpInfo(ip);
+  if (!presenceInfo && bannedDevices.size && fingerprint) {
+    try {
+      presenceInfo = await withTimeout(getIpInfo(ip),
+        VPN_CHECK_TIMEOUT_MS || 8000, 'Eszközprofil geo ellenőrzés');
+    } catch (e) {
+      if (e.code !== 'ETIMEDOUT') {
+        console.error('Eszközprofil geo hiba:', e.message);
+      }
+      presenceInfo = null;
+    }
+  }
+  const presenceGeo = presenceInfo && !presenceInfo.vpn
+    ? presenceInfo.geo : null;
+  if (presenceGeo) {
+    learnDeviceProfile({
+      ip,
+      sessionId: sessionBeforeTouch ? sessionBeforeTouch.id : null,
+      deviceIdHash: deviceIdentity.deviceIdHash, fingerprint,
+      clientDevice, userAgent, geo: presenceGeo
+    });
+  }
+  const deviceCheck = checkDeviceBanDetailed(ip, deviceId, fingerprint, {
+    clientDevice, userAgent, geo: presenceGeo
+  });
+  const deviceBan = deviceCheck.ban;
+  if (!deviceBan && deviceCheck.near) {
+    try {
+      await notifyNearDeviceMatch(ip, fullUrl, deviceCheck.near, userAgent);
+    } catch (e) {
+      console.error('Közeli eszközprofil riasztás hiba:', e.message);
+    }
+  }
   if (deviceBan) {
     try {
+      if (deviceCheck.near && deviceBan.match === 'okos eszközprofil') {
+        await notifyNearDeviceMatch(ip, fullUrl, deviceCheck.near, userAgent);
+      }
       await notifyDeviceBanAttempt(ip, fullUrl, deviceBan, userAgent);
     } catch (e) {
       console.error('Eszköz tiltás napló hiba:', e.message);
@@ -2880,7 +3485,8 @@ async function handlePresence(req, res) {
       until: deviceBan.entry.until,
       reason: deviceBan.entry.reason,
       permanent: !!deviceBan.entry.permanent,
-      sessionId: session ? session.id : null
+      sessionId: session ? session.id : null,
+      clientDevice, userAgent, geo: presenceGeo
     });
     return res.status(403).json({
       ok: false, banned: true, reason: 'device',
@@ -2933,7 +3539,8 @@ async function handlePresence(req, res) {
     // Nem VPN: ez az aktuális eredeti IP (IP váltás VPN nélkül frissíti,
     // tiltott sessionnél az ensureVisitorSession ezt megakadályozza).
     ensureVisitorSession(req, res, ip, userAgent);
-    rememberSessionDeviceIdentity(req, deviceIdentity, ip);
+    rememberSessionDeviceIdentity(req,
+      { ...deviceIdentity, geo: cached.geo }, ip);
     return res.json({ ok: true, banned: false, sessionId: sessionIdForResponse(req), deviceId: deviceId || null });
   }
 
@@ -2988,7 +3595,8 @@ async function handlePresence(req, res) {
   }
   // Nem VPN: session létrehozása/frissítése ezzel az eredeti IP-vel.
   ensureVisitorSession(req, res, ip, userAgent);
-  rememberSessionDeviceIdentity(req, deviceIdentity, ip);
+  rememberSessionDeviceIdentity(req,
+    { ...deviceIdentity, geo: info && info.geo }, ip);
   return res.json({ ok: true, banned: false, sessionId: sessionIdForResponse(req), deviceId: deviceId || null });
 }
 app.get('/api/presence', asyncHandler(handlePresence));
@@ -3192,6 +3800,10 @@ async function processVisitor(ip, fullUrl, visitor, precheckedInfo = null, exist
   visitor.country = info.geo.country || null;
   visitor.city = info.geo.city || null;
   visitor.vpn = info.vpn;
+  if (!info.vpn && info.geo && (info.geo.country || info.geo.city)) {
+    // Környezeti jel tanulása az IP-hez tartozó eszközprofilhoz.
+    learnDeviceProfile({ ip, geo: info.geo, userAgent });
+  }
 
   // Naplózás minden HTML látogatásnál, ahogy eddig. A gyorsítótár csak
   // a geo/VPN API lekérdezéseket spórolja meg, a naplóüzenetet nem nyomja el.
@@ -3318,7 +3930,8 @@ app.post('/admin/api/status', express.json(), (req, res) => {
         permanent: !!entry.permanent,
         reason: entry.reason || '',
         ips: [...entry.ips],
-        fingerprint: !!entry.fingerprint
+        fingerprint: !!entry.fingerprint,
+        profileVariants: entry.variants ? entry.variants.length : 0
       })),
     visitors: recentVisitors.slice(0, 50),
     counter: counterSummary(),
@@ -3537,7 +4150,9 @@ module.exports = {
   parseUserAgent, formatDeviceData, sanitizeClientDevice, rememberDeviceInfo,
   geoBlockLines, resolveGeoForLog, notifyBan, notifyVpn,
   banIp, unbanIp, getBanInfo, formatRemainingBanTime, BAN_DURATION_MS, VPN_HEARTBEAT_BAN_MS,
-  banDevice, unbanDevice, checkDeviceBan, sanitizeFingerprint,
+  banDevice, unbanDevice, checkDeviceBan, checkDeviceBanDetailed,
+  learnDeviceProfile, smartSignalsFromDevice, smartDeviceMatchScore,
+  notifyNearDeviceMatch, sanitizeFingerprint,
   bindDeviceIdentityToActiveBans, getSessionBanForRequest,
   fingerprintMatchScore, serverFingerprintComponent, hashDeviceId,
   banPermanentIp, unbanPermanentIp,
@@ -3558,19 +4173,31 @@ module.exports = {
   _clearIpInfoCacheForTest() {
     ipInfoCache.clear(); ipInfoInFlight.clear(); vpnNotifiedIps.clear();
     deviceInfoCache.clear(); visitorSessions.clear();
+    learnedDeviceProfiles.clear();
   },
-  _clearDeviceBansForTest() { bannedDevices.clear(); },
+  _clearDeviceBansForTest() { bannedDevices.clear(); learnedDeviceProfiles.clear(); },
   _clearBansForTest() {
     bannedIPs.clear(); bannedDevices.clear(); visitorSessions.clear();
     deviceInfoCache.clear(); vpnNotifiedIps.clear();
+    learnedDeviceProfiles.clear();
   },
   _getBannedDevicesForTest() {
     return [...bannedDevices.entries()].map(([key, e]) => ({
       key, until: e.until, permanent: e.permanent, reason: e.reason,
-      ips: [...e.ips], fingerprint: e.fingerprint
+      ips: [...e.ips], fingerprint: e.fingerprint,
+      variants: e.variants || [],
+      contexts: e.contexts ? [...e.contexts.values()] : [],
+      bannedAt: e.bannedAt || null
     }));
   },
   _getIpInfoCacheEntryForTest(ip) { return ipInfoCache.get(ip) || null; },
+  _getLearnedProfilesForTest() {
+    return [...learnedDeviceProfiles.values()].map(p => ({
+      id: p.id, ips: [...p.ips], sessionIds: [...p.sessionIds],
+      deviceIdHashes: [...p.deviceIdHashes], variants: p.variants,
+      contexts: [...p.contexts.values()]
+    }));
+  },
   _setProxyRefreshTimesForTest({ last = null, next = null, refillAt = null, refillReason = null } = {}) {
     lastProxyRefreshAt = last;
     nextProxyRefreshAt = next;

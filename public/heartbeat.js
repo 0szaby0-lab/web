@@ -6,6 +6,28 @@
 (function () {
   var checking = false;
   var stopped = false;
+  // Session azonosító localStorage-ban is, tartaléknak: ha a cookie
+  // hiányzik/blokkolva van, ezzel is összeköthető az eredeti IP a
+  // VPN bekapcsolása után érkező heartbeat kéréssel.
+  var SESSION_KEY = 'szaby_session_id';
+  var sessionId = null;
+  try { sessionId = window.localStorage.getItem(SESSION_KEY); } catch (e) {}
+  if (!sessionId || !/^[A-Za-z0-9_-]{32,128}$/.test(sessionId)) {
+    sessionId = '';
+    try {
+      var buf = new Uint8Array(32);
+      window.crypto.getRandomValues(buf);
+      for (var i = 0; i < buf.length; i++) {
+        sessionId += ('0' + buf[i].toString(16)).slice(-2);
+      }
+    } catch (e) {
+      sessionId = (Date.now().toString(36) +
+        Math.random().toString(36).slice(2) +
+        Math.random().toString(36).slice(2)).slice(0, 64);
+      while (sessionId.length < 32) sessionId += '0';
+    }
+    try { window.localStorage.setItem(SESSION_KEY, sessionId); } catch (e) {}
+  }
   var deviceInfo = null;
   var deviceInfoPromise = null;
 
@@ -109,12 +131,23 @@
         cache: 'no-store',
         headers: {
           'Accept': 'application/json',
-          'Content-Type': 'application/json'
+          'Content-Type': 'application/json',
+          'X-Szaby-Session': sessionId
         },
-        body: JSON.stringify({ page: page, device: device })
+        body: JSON.stringify({
+          page: page, device: device, sessionId: sessionId
+        })
       });
     }).then(function (res) {
       return res.json().catch(function () { return null; }).then(function (data) {
+        if (data && data.sessionId &&
+            /^[A-Za-z0-9_-]{32,128}$/.test(data.sessionId) &&
+            data.sessionId !== sessionId) {
+          sessionId = data.sessionId;
+          try {
+            window.localStorage.setItem(SESSION_KEY, sessionId);
+          } catch (e) {}
+        }
         if (data && data.banned) {
           stopped = true;
           window.location.replace(data.redirect || '/banned-vpn.html');

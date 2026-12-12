@@ -53,10 +53,14 @@ Express alapú weboldal szerver Discord naplózással és IP védelemmel.
   észlelhető, ha a látogató az oldal betöltése közben kapcsolja be a VPN-t
   (IP váltás). Az oldal betöltésekor HttpOnly session cookie
   (`szaby_session`) rögzíti szerver oldalon az eredeti (nem VPN) IP-t;
-  VPN bekapcsolás után a heartbeat ugyanazzal a cookie-val érkezik, ezért
+  a session azonosító localStorage-ban is tárolódik, és a heartbeat
+  tartaléknak elküldi, ha a cookie hiányzik vagy blokkolva van. VPN
+  bekapcsolás után a heartbeat ugyanazzal a sessionnel érkezik, ezért
   a 48 órás tiltás az **eredeti IP-t** éri, a VPN IP csak sima VPN blokkot
-  kap (`banned-vpn.html`). A Discord VPN napló és a tiltás napló mindkét
-  IP-t jelzi (eredeti IP 48 órára tiltva + VPN IP). Session/eredeti IP
+  kap (`banned-vpn.html`). A Discord VPN napló és a tiltás napló
+  egyértelműen jelzi: „Tiltott IP (eredeti): X” és „VPN IP: Y (csak
+  blokkolva)”. Az időszakos tiltás oldala a tényleges hátralévő időt és
+  az okot mutatja (nem statikus „24 órára” szöveget). Session/eredeti IP
   hiányában tartalékként a VPN IP kapja a 48 órás tiltást. A VPN napló
   egyszer megy ki Discordra, az ellenőrzés gyorsítótárazott, ezért nem
   spammeli a Discordot és nem égeti az észlelési limitet; IP váltás

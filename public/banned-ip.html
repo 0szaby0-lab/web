@@ -6,10 +6,14 @@
   <style>
     body { background: black; color: red; text-align: center; font-family: sans-serif; padding-top: 50px; }
     h1 { font-size: 3em; }
+    .remaining { font-size: 1.4em; }
+    .reason { color: #ff6666; }
   </style>
 </head>
 <body>
-  <h1>🚫 Az IP címed tiltva van 24 órára</h1>
+  <h1>🚫 Az IP címed tiltva van</h1>
+  <p class="remaining">{{REMAINING}}</p>
+  <p class="reason">{{REASON}}</p>
   <p>Biztonsági okokból nem érheted el az oldalt.</p>
 </body>
 </html>

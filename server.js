@@ -61,6 +61,23 @@ const PROXY_MAX_MS = Math.max(200,
 // csak végső tartalék, ha egyetlen proxy sem működik; ALLOW_DIRECT_GEO=false
 // esetén soha nem kérdez direktben (inkább geo adat nélkül naplóz).
 const ALLOW_DIRECT_GEO = process.env.ALLOW_DIRECT_GEO !== 'false';
+// Proxy utánpótlás: legalább ennyi gyors proxy legyen bent; ha a készlet
+// a vízjel alá csökken, háttérben utánpótló frissítés indul.
+const PROXY_TARGET_COUNT = Math.max(1,
+  parseInt(process.env.PROXY_TARGET_COUNT || '10', 10) || 10);
+const PROXY_LOW_WATERMARK = Math.max(1,
+  parseInt(process.env.PROXY_LOW_WATERMARK || '3', 10) || 3);
+const PROXY_CANDIDATE_BATCH = Math.max(8,
+  parseInt(process.env.PROXY_CANDIDATE_BATCH || '48', 10) || 48);
+const PROXY_MAX_CANDIDATES = Math.max(PROXY_CANDIDATE_BATCH,
+  parseInt(process.env.PROXY_MAX_CANDIDATES || '480', 10) || 480);
+// Üres készletnél a geo lekérdezés ennyit vár az utánpótlásra.
+const PROXY_REFILL_WAIT_MS = Math.max(0,
+  parseInt(process.env.PROXY_REFILL_WAIT_MS || '12000', 10) || 12000);
+// Sikertelen geo csak rövid ideig cache-elődik, hogy a következő látogatás
+// újra próbálkozhasson (sikeres geo marad IP_CACHE_HOURS ideig).
+const GEO_FAIL_CACHE_MS = Math.max(0,
+  parseInt(process.env.GEO_FAIL_CACHE_MS || String(3 * 60 * 1000), 10) || 3 * 60 * 1000);
 const DATA_DIR = process.env.DATA_DIR || __dirname;
 
 const EGYEDI_UZENET = '>>> **SZABY RENDSZER AKTÍV!** Új látogató a rendszeren. Minden védelem éles.';
@@ -199,9 +216,12 @@ const asyncHandler = fn => (req, res, next) => Promise.resolve(fn(req, res, next
 // ne a szerver saját IP-jét terhelje. A lista kézi (proxies.txt) és
 // automatikusan frissülő nyilvános listák egyesítése.
 // ==========================================
-let proxyPool = [];            // összes ismert proxy (string)
+let proxyPool = [];            // használható, gyors proxyk (string), sebesség szerint
 let CURRENT_MASTER_PROXY = null;
 let lastProxyNotifyAt = 0;
+let proxyRefreshPromise = null; // egyszerre csak egy frissítés/utánpótlás fut
+let proxyAutoRefillEnabled = false; // éles indításkor kapcsoljuk be
+let proxyCandidateSourceForTest = null;
 // Limitet elért proxyk: proxy -> meddig ne használjuk újra (24 óra).
 // Az ipwhois napi limitje a lekérdező (proxy) IP-jére vonatkozik, ezért
 // limit esetén másik proxyra kell váltani, és a kimerültet pihentetni.
@@ -253,7 +273,24 @@ function removeProxyFromPool(proxyStr, reason) {
   if (proxyPool.length !== before) {
     console.log(`🗑️ Proxy kivéve a készletből (${reason}): ${proxyStr} ` +
       `(maradt ${proxyPool.length} gyors proxy)`);
+    if (!CURRENT_MASTER_PROXY && proxyPool.length) {
+      CURRENT_MASTER_PROXY = proxyPool[0];
+    }
+    // Ha a készlet a vízjel alá csökkent, háttérben utánpótlás indul.
+    if (proxyPool.length < PROXY_LOW_WATERMARK) ensureProxyRefill('alacsony készlet');
   }
+}
+
+// Utánpótló frissítés indítása, ha még nem fut. Visszaadja a frissítés
+// promise-át (vagy null-t, ha az automatikus utánpótlás ki van kapcsolva).
+function ensureProxyRefill(reason) {
+  if (proxyRefreshPromise) return proxyRefreshPromise;
+  if (!proxyAutoRefillEnabled && !proxyCandidateSourceForTest) return null;
+  console.log(`🔄 Proxy utánpótlás indul (${reason}), készlet: ${proxyPool.length} db`);
+  return refreshProxyPool().catch(e => {
+    console.error('Proxy utánpótlási hiba:', e.message);
+    return null;
+  });
 }
 
 // ipwhois limit-válasz felismerése: HTTP 429, vagy success:false olyan
@@ -367,64 +404,101 @@ async function testProxy(proxyStr) {
   return null;
 }
 
-async function refreshProxyPool() {
+async function loadProxyCandidates() {
+  if (proxyCandidateSourceForTest) {
+    const src = await proxyCandidateSourceForTest();
+    if (Array.isArray(src)) return { manual: [], auto: src };
+    return { manual: src.manual || [], auto: src.auto || [] };
+  }
   const manual = loadProxiesFromFile();
   let auto = [];
   if (!DISABLE_AUTO_PROXY) {
-    for (const url of PROXY_LIST_URLS) {
+    const lists = await Promise.all(PROXY_LIST_URLS.map(async url => {
       try {
         const res = await axios.get(url, { timeout: 10000, responseType: 'text' });
-        auto = auto.concat(parseProxyList(res.data, url));
+        return parseProxyList(res.data, url);
       } catch (err) {
         console.log(`Proxy lista letöltési hiba (${url}):`, err.message);
+        return [];
       }
-    }
+    }));
+    auto = lists.flat();
   }
-  // Jelöltek: minden kézi proxy + véletlen automatikus jelöltek.
-  // Csak a letesztelt, küszöbnél gyorsabb proxyk kerülnek a készletbe.
-  const manualSet = [...new Set(manual)];
-  const autoCandidates = [...new Set(auto)]
-    .filter(p => !manualSet.includes(p))
-    .sort(() => Math.random() - 0.5)
-    .slice(0, Math.max(0, 48 - manualSet.length));
-  const candidates = [...manualSet, ...autoCandidates]
-    .filter(p => !isProxyExhausted(p));
-  console.log(`🔄 Proxy lista frissítve: ${candidates.length} jelölt tesztelése ` +
-    `(kézi: ${manual.length}, automatikus: ${auto.length}, küszöb: ${PROXY_MAX_MS} ms)`);
+  return { manual, auto };
+}
 
-  const results = [];
-  const queue = [...candidates];
-  async function worker() {
-    while (queue.length) {
-      const candidate = queue.shift();
-      const latency = await proxyTester(candidate);
-      if (latency !== null) results.push({ candidate, latency });
-    }
-  }
-  await Promise.all(Array.from({ length: 8 }, () => worker()));
+async function refreshProxyPool() {
+  // Egyszerre csak egy frissítés fusson; a többi hívó ugyanazt várja meg.
+  if (proxyRefreshPromise) return proxyRefreshPromise;
+  proxyRefreshPromise = (async () => {
+    const { manual, auto } = await loadProxyCandidates();
+    // Jelöltek: kézi proxyk elöl, utána véletlen sorrendű automatikusak.
+    const manualSet = [...new Set(manual)];
+    const autoCandidates = [...new Set(auto)]
+      .filter(p => !manualSet.includes(p))
+      .sort(() => Math.random() - 0.5);
+    const queue = [...manualSet, ...autoCandidates]
+      .filter(p => !isProxyExhausted(p) && !isProxyRecentlyFailed(p));
+    console.log(`🔄 Proxy frissítés: cél legalább ${PROXY_TARGET_COUNT} gyors proxy ` +
+      `(kézi: ${manual.length}, automatikus: ${auto.length}, ` +
+      `jelölt: ${queue.length}, küszöb: ${PROXY_MAX_MS} ms)`);
 
-  const fast = selectFastProxies(results);
-  proxyPool = fast.map(r => r.candidate);
-  if (fast.length) {
-    const best = fast[0].candidate;
-    const changed = best !== CURRENT_MASTER_PROXY;
-    CURRENT_MASTER_PROXY = best;
-    console.log(`✅ Gyors proxy készlet: ${fast.length} db maradt bent ` +
-      `(max ${PROXY_MAX_MS} ms), leggyorsabb: ${best} (${fast[0].latency} ms)`);
-    if (changed) {
-      logProxyStatus('✅ Új Stabil Proxy Beállítva',
-        'A rendszer letesztelte a proxykat, csak a gyorsak maradtak bent.\n\n' +
-        `**Gyors proxyk:** ${fast.length} db\n` +
-        `**Kiválasztott Proxy:** \`${best}\` (${fast[0].latency} ms)`,
-        0x00ff00);
+    // Kötegekben tesztelünk, amíg össze nem gyűlik a célmennyiségű gyors
+    // proxy, el nem fogynak a jelöltek, vagy el nem érjük a felső korlátot.
+    const results = [];
+    let tested = 0;
+    while (selectFastProxies(results).length < PROXY_TARGET_COUNT &&
+           queue.length && tested < PROXY_MAX_CANDIDATES) {
+      const batch = queue.splice(0,
+        Math.min(PROXY_CANDIDATE_BATCH, PROXY_MAX_CANDIDATES - tested));
+      tested += batch.length;
+      const batchQueue = [...batch];
+      async function worker() {
+        while (batchQueue.length) {
+          const candidate = batchQueue.shift();
+          const latency = await proxyTester(candidate);
+          if (latency !== null && latency !== undefined) {
+            results.push({ candidate, latency });
+          }
+        }
+      }
+      await Promise.all(Array.from({ length: 12 }, () => worker()));
+      // A már megtalált gyors proxyk azonnal használhatók legyenek.
+      const fastSoFar = selectFastProxies(results);
+      if (fastSoFar.length) {
+        proxyPool = fastSoFar.map(r => r.candidate);
+        CURRENT_MASTER_PROXY = proxyPool[0];
+      }
+      console.log(`🔄 Proxy tesztelés: ${tested} jelölt kész, ` +
+        `${fastSoFar.length} gyors proxy bent (cél: ${PROXY_TARGET_COUNT})`);
     }
-  } else {
-    CURRENT_MASTER_PROXY = null;
-    console.log(`⚠️ Egy proxy sem válaszolt ${PROXY_MAX_MS} ms alatt, ` +
-      'a használható készlet üres. ' + (ALLOW_DIRECT_GEO
-        ? 'Végső esetben direkt lekérés lesz.'
-        : 'Geo adat nélkül naplózunk (ALLOW_DIRECT_GEO=false).'));
-  }
+
+    const fast = selectFastProxies(results);
+    proxyPool = fast.map(r => r.candidate);
+    if (fast.length) {
+      const best = fast[0].candidate;
+      const changed = best !== CURRENT_MASTER_PROXY;
+      CURRENT_MASTER_PROXY = best;
+      console.log(`✅ Gyors proxy készlet: ${fast.length} db maradt bent ` +
+        `(max ${PROXY_MAX_MS} ms, ${tested} jelölt tesztelve), ` +
+        `leggyorsabb: ${best} (${fast[0].latency} ms)`);
+      if (changed) {
+        logProxyStatus('✅ Új Stabil Proxy Beállítva',
+          'A rendszer letesztelte a proxykat, csak a gyorsak maradtak bent.\n\n' +
+          `**Gyors proxyk:** ${fast.length} db\n` +
+          `**Kiválasztott Proxy:** \`${best}\` (${fast[0].latency} ms)`,
+          0x00ff00);
+      }
+    } else {
+      CURRENT_MASTER_PROXY = null;
+      console.log(`⚠️ Egy proxy sem válaszolt ${PROXY_MAX_MS} ms alatt, ` +
+        'a használható készlet üres. ' + (ALLOW_DIRECT_GEO
+          ? 'Végső esetben direkt lekérés lesz.'
+          : 'Geo adat nélkül naplózunk (ALLOW_DIRECT_GEO=false).'));
+    }
+    return proxyPool;
+  })().finally(() => { proxyRefreshPromise = null; });
+  return proxyRefreshPromise;
 }
 
 function scheduleProxyRefresh() {
@@ -439,11 +513,14 @@ function scheduleProxyRefresh() {
 // Ugyanazt az IP-t a gyorsítótár ideje alatt csak egyszer kérdezzük le,
 // így a napi limiteket sokkal nehezebb elérni.
 // ==========================================
-function formatGeoData(geo, pageUrl) {
+function formatGeoData(geo, pageUrl, fallbackIp) {
   const g = geo || {};
+  // Az IP-cím mindig a látogató valódi IP-je legyen, akkor is, ha a geo
+  // lekérdezés nem adott vissza ip mezőt.
+  const ipText = fallbackIp || g.ip || 'Ismeretlen';
   return (
     (pageUrl ? `**Oldal:** ${pageUrl}\n` : '') +
-    `**IP-cím:** ${g.ip || 'Ismeretlen'}\n` +
+    `**IP-cím:** ${ipText}\n` +
     `**Sikeres lekérdezés:** ${g.success ?? 'Ismeretlen'}\n` +
     `**Típus:** ${g.type || 'Ismeretlen'}\n` +
     `**Kontinens:** ${g.continent || 'Ismeretlen'}\n` +
@@ -480,78 +557,112 @@ function formatGeoData(geo, pageUrl) {
 // Direkt (proxy nélküli) lekérés csak akkor van, ha egyetlen proxy sem
 // működik, és az ALLOW_DIRECT_GEO nincs false-ra állítva.
 // A httpGet paraméter teszteléshez injektálható (mock), élesben axios.get.
+function usableProxies(exclude = new Set()) {
+  return proxyPool
+    .filter(p => !exclude.has(p) && !isProxyExhausted(p) && !isProxyRecentlyFailed(p))
+    .slice(0, GEO_MAX_PROXY_ATTEMPTS);
+}
+
+function isSuccessfulGeo(data) {
+  return !!(data && typeof data === 'object' && data.success !== false &&
+    (data.country || data.city || data.ip));
+}
+
 async function fetchGeo(ip, httpGet = axios.get) {
   const url = `https://ipwhois.app/json/${ip}`;
-  // Sorrend: master elöl, utána a többi proxy véletlen sorrendben.
-  // A limitet elért proxykat kihagyjuk; a nemrég hibázottakat is, kivéve
-  // ha csak azok maradnának.
-  // A készlet sebesség szerint rendezett (leggyorsabb elöl), ezt a
-  // sorrendet tartjuk: master, majd a következő leggyorsabbak.
-  const order = proxyPool
-    .filter(p => !isProxyExhausted(p) && !isProxyRecentlyFailed(p))
-    .slice(0, GEO_MAX_PROXY_ATTEMPTS);
-
+  const tried = new Set();
   let switchedDueToLimit = false;
-  for (const proxyStr of order) {
-    const config = getProxyConfig(proxyStr);
-    if (!config) continue;
-    config.timeout = GEO_PROXY_ATTEMPT_TIMEOUT_MS;
-    config.validateStatus = () => true; // a 429-et is válaszként kezeljük
-    let res;
-    const attemptStarted = Date.now();
-    try {
-      // Kemény időkorlát is, mert SOCKS agentnél az axios timeout nem
-      // mindig szakítja meg időben a kapcsolódást halott proxynál.
-      res = await withTimeout(Promise.resolve(httpGet(url, config)),
-        GEO_PROXY_ATTEMPT_TIMEOUT_MS, 'Proxy geo lekérdezés');
-    } catch (err) {
-      // Hálózati hiba/timeout: ez a proxy most nem jó, jöhet a következő.
-      // Ha a hiba mögött 429-es válasz van, az limitnek számít.
-      if (err.response && isGeoLimitResponse(err.response.status, err.response.data)) {
+
+  async function tryProxies(order) {
+    for (const proxyStr of order) {
+      tried.add(proxyStr);
+      const config = getProxyConfig(proxyStr);
+      if (!config) continue;
+      config.timeout = GEO_PROXY_ATTEMPT_TIMEOUT_MS;
+      config.validateStatus = () => true; // a 429-et is válaszként kezeljük
+      let res;
+      const attemptStarted = Date.now();
+      try {
+        // Kemény időkorlát is, mert SOCKS agentnél az axios timeout nem
+        // mindig szakítja meg időben a kapcsolódást halott proxynál.
+        res = await withTimeout(Promise.resolve(httpGet(url, config)),
+          GEO_PROXY_ATTEMPT_TIMEOUT_MS, 'Proxy geo lekérdezés');
+      } catch (err) {
+        if (err.response && isGeoLimitResponse(err.response.status, err.response.data)) {
+          console.log(`⛔ Proxy elérte az ipwhois napi limitet, váltás másikra: ${proxyStr}`);
+          markProxyExhausted(proxyStr);
+          removeProxyFromPool(proxyStr, 'ipwhois limit');
+          switchedDueToLimit = true;
+          continue;
+        }
+        failedProxies.set(proxyStr, Date.now() + FAILED_PROXY_MS);
+        removeProxyFromPool(proxyStr, 'hálózati hiba/timeout');
+        continue;
+      }
+      if (isGeoLimitResponse(res.status, res.data)) {
         console.log(`⛔ Proxy elérte az ipwhois napi limitet, váltás másikra: ${proxyStr}`);
         markProxyExhausted(proxyStr);
         removeProxyFromPool(proxyStr, 'ipwhois limit');
         switchedDueToLimit = true;
         continue;
       }
-      failedProxies.set(proxyStr, Date.now() + FAILED_PROXY_MS);
-      removeProxyFromPool(proxyStr, 'hálózati hiba/timeout');
-      continue;
-    }
-    if (isGeoLimitResponse(res.status, res.data)) {
-      // Napi limit ezen a proxyn: 24 órára pihentetjük, és ugyanazt a
-      // látogatói IP-t a következő proxyval kérdezzük le újra.
-      console.log(`⛔ Proxy elérte az ipwhois napi limitet, váltás másikra: ${proxyStr}`);
-      markProxyExhausted(proxyStr);
-      removeProxyFromPool(proxyStr, 'ipwhois limit');
-      switchedDueToLimit = true;
-      continue;
-    }
-    const attemptMs = Date.now() - attemptStarted;
-    if (attemptMs > PROXY_MAX_MS) {
-      // Lassú proxy: kikerül a készletből, jöhet a következő leggyorsabb.
-      console.log(`🐌 Lassú proxy (${attemptMs} ms > ${PROXY_MAX_MS} ms), váltás: ${proxyStr}`);
-      failedProxies.set(proxyStr, Date.now() + FAILED_PROXY_MS);
-      removeProxyFromPool(proxyStr, `lassú (${attemptMs} ms)`);
-      continue;
-    }
-    if (res.data && res.data.success !== false) {
-      failedProxies.delete(proxyStr);
-      if (CURRENT_MASTER_PROXY !== proxyStr) {
-        CURRENT_MASTER_PROXY = proxyStr;
-        console.log(`✅ Master Proxy átállítva: ${proxyStr}`);
-        logProxyStatus(switchedDueToLimit ? '⛔ Proxy Limit — Váltás' : '⚠️ Proxy Csere',
-          (switchedDueToLimit
-            ? 'Az előző proxy elérte az ipwhois napi limitjét, a rendszer másik proxyra váltott.\n\n'
-            : 'A rendszer másik proxyra váltott.\n\n') +
-          `**Új Proxy:** \`${proxyStr}\``, 0xffa500);
+      const attemptMs = Date.now() - attemptStarted;
+      if (isSuccessfulGeo(res.data)) {
+        // Sikeres geo adatot SOHA nem dobunk el lassúság miatt: az adatot
+        // visszaadjuk, a lassú proxyt utána vesszük ki a készletből.
+        failedProxies.delete(proxyStr);
+        if (attemptMs > PROXY_MAX_MS) {
+          console.log(`🐌 Lassú proxy (${attemptMs} ms > ${PROXY_MAX_MS} ms), ` +
+            `de a geo adat sikeres, megtartjuk; proxy kikerül: ${proxyStr}`);
+          failedProxies.set(proxyStr, Date.now() + FAILED_PROXY_MS);
+          removeProxyFromPool(proxyStr, `lassú (${attemptMs} ms)`);
+        } else if (CURRENT_MASTER_PROXY !== proxyStr) {
+          CURRENT_MASTER_PROXY = proxyStr;
+          console.log(`✅ Master Proxy átállítva: ${proxyStr}`);
+          logProxyStatus(switchedDueToLimit ? '⛔ Proxy Limit — Váltás' : '⚠️ Proxy Csere',
+            (switchedDueToLimit
+              ? 'Az előző proxy elérte az ipwhois napi limitjét, a rendszer másik proxyra váltott.\n\n'
+              : 'A rendszer másik proxyra váltott.\n\n') +
+            `**Új Proxy:** \`${proxyStr}\``, 0xffa500);
+        }
+        return { ...res.data, ip: res.data.ip || ip };
       }
-      return res.data;
+      // Egyéb sikertelen válasz (nem limit): kikerül, következő proxy.
+      failedProxies.set(proxyStr, Date.now() + FAILED_PROXY_MS);
+      removeProxyFromPool(proxyStr, 'sikertelen válasz');
     }
-    // Egyéb sikertelen válasz (nem limit): kikerül, következő proxy.
-    failedProxies.set(proxyStr, Date.now() + FAILED_PROXY_MS);
-    removeProxyFromPool(proxyStr, 'sikertelen válasz');
+    return null;
   }
+
+  // A készlet sebesség szerint rendezett (leggyorsabb elöl).
+  let order = usableProxies(tried);
+  if (!order.length) {
+    // Üres készlet: utánpótlást indítunk és rövid ideig várunk rá, mielőtt
+    // direkt tartalékra vagy üres adatra esnénk vissza.
+    const refill = ensureProxyRefill('üres készlet geo lekérdezéskor');
+    if (refill && PROXY_REFILL_WAIT_MS > 0) {
+      console.log(`⏳ Üres proxy készlet, utánpótlásra várunk (max ${PROXY_REFILL_WAIT_MS} ms)…`);
+      await withTimeout(Promise.resolve(refill), PROXY_REFILL_WAIT_MS,
+        'Proxy utánpótlás').catch(() => { /* időtúllépés: megyünk tovább */ });
+      order = usableProxies(tried);
+    }
+  } else if (proxyPool.length < PROXY_LOW_WATERMARK) {
+    ensureProxyRefill('alacsony készlet geo lekérdezéskor');
+  }
+
+  let data = order.length ? await tryProxies(order) : null;
+
+  if (!data && proxyPool.length < PROXY_LOW_WATERMARK) {
+    // Minden próbált proxy kiesett: egy utánpótlási kör, új proxykkal.
+    const refill = ensureProxyRefill('készlet kiürült geo lekérdezés közben');
+    if (refill && PROXY_REFILL_WAIT_MS > 0) {
+      await withTimeout(Promise.resolve(refill), PROXY_REFILL_WAIT_MS,
+        'Proxy utánpótlás').catch(() => { /* időtúllépés: megyünk tovább */ });
+      const retryOrder = usableProxies(tried);
+      if (retryOrder.length) data = await tryProxies(retryOrder);
+    }
+  }
+  if (data) return data;
 
   // Egyetlen proxy sem adott geo adatot.
   if (!ALLOW_DIRECT_GEO) {
@@ -568,7 +679,7 @@ async function fetchGeo(ip, httpGet = axios.get) {
     const res = await withTimeout(
       Promise.resolve(httpGet(url, { timeout: GEO_PROXY_ATTEMPT_TIMEOUT_MS, validateStatus: () => true })),
       GEO_PROXY_ATTEMPT_TIMEOUT_MS, 'Direkt geo lekérdezés');
-    if (res.data && res.data.success !== false) return res.data;
+    if (isSuccessfulGeo(res.data)) return { ...res.data, ip: res.data.ip || ip };
     return { ip, success: false };
   } catch {
     return { ip, success: false };
@@ -601,16 +712,19 @@ function getCachedIpInfo(ip) {
   return null;
 }
 
-async function getIpInfo(ip) {
+async function getIpInfo(ip, httpGet) {
   const cached = getCachedIpInfo(ip);
   if (cached) return { ...cached, fromCache: true };
   if (ipInfoInFlight.has(ip)) return ipInfoInFlight.get(ip);
   const promise = (async () => {
     try {
-      const [geo, vpn] = await Promise.all([fetchGeo(ip), vpnFetcher(ip)]);
-      const entry = { geo, vpn, expires: Date.now() + IP_CACHE_MS };
-      // Akkor is gyorsítótárba kerül, ha a napló már időtúllépés miatt
-      // geo adat nélkül kiment: a következő látogatás már gyors lesz.
+      const [rawGeo, vpn] = await Promise.all([fetchGeo(ip, httpGet), vpnFetcher(ip)]);
+      const geo = { ...(rawGeo || {}), ip: (rawGeo && rawGeo.ip) || ip };
+      // Csak sikeres geo cache-elődik hosszú ideig. Sikertelen geo csak
+      // pár percig, különben egy átmeneti proxy-hiba miatt 24 óráig
+      // „Ismeretlen” mezőkkel menne ki minden napló ugyanarról az IP-ről.
+      const ttl = isSuccessfulGeo(geo) ? IP_CACHE_MS : GEO_FAIL_CACHE_MS;
+      const entry = { geo, vpn, expires: Date.now() + ttl };
       ipInfoCache.set(ip, entry);
       return { ...entry, fromCache: false };
     } finally {
@@ -883,7 +997,7 @@ async function processVisitor(ip, fullUrl, visitor) {
         username: 'VPN Figyelő',
         embeds: [{
           title: 'VPN/proxy vagy TOR!',
-          description: `**Oldal:** ${fullUrl}\n` + formatGeoData(info.geo),
+          description: `**Oldal:** ${fullUrl}\n` + formatGeoData(info.geo, null, ip),
           color: 0xff0000
         }]
       });
@@ -893,7 +1007,7 @@ async function processVisitor(ip, fullUrl, visitor) {
       username: 'Látogató Naplózó',
       embeds: [{
         title: 'Új látogató (HTML)',
-        description: EGYEDI_UZENET + `\n\n**Oldal:** ${fullUrl}\n` + formatGeoData(info.geo) +
+        description: EGYEDI_UZENET + `\n\n**Oldal:** ${fullUrl}\n` + formatGeoData(info.geo, null, ip) +
           (info.timedOut
             ? '\n\n⏱️ **Geo lekérdezés időtúllépés:** a proxyk lassúak voltak, ' +
               'ezért ez a napló geo adat nélkül ment ki. A lekérdezés háttérben ' +
@@ -1105,7 +1219,7 @@ app.post('/api/biztonsagi-naplo-v1', express.json(), asyncHandler(async (req, re
       username: 'Kombináció figyelő',
       embeds: [{
         title: `Rossz kombináció (${count}/${MAX_BAD_ATTEMPTS})`,
-        description: `**IP:** ${ip}\n**Ok:** ${reason || 'Ismeretlen'}\n` + formatGeoData(info.geo, page),
+        description: `**IP:** ${ip}\n**Ok:** ${reason || 'Ismeretlen'}\n` + formatGeoData(info.geo, page, ip),
         color: 0xffa500
       }]
     });
@@ -1167,6 +1281,7 @@ process.on('unhandledRejection', err => {
 // ==========================================
 if (require.main === module) {
   checkEnv();
+  proxyAutoRefillEnabled = true;
   proxyPool = loadProxiesFromFile();
   app.listen(PORT, () => console.log(`Szerver elindult: http://localhost:${PORT}`));
   // Proxy lista első frissítése indulás után, utána ütemezetten.
@@ -1180,7 +1295,7 @@ module.exports = {
   app, parseProxyList, normalizeIp, isPrivateIp, getClientIp,
   // Teszteléshez (mockolt HTTP-vel, hálózat nélkül):
   fetchGeo, isGeoLimitResponse, isProxyExhausted, selectFastProxies,
-  refreshProxyPool,
+  refreshProxyPool, getIpInfo, formatGeoData, ensureProxyRefill,
   _setVpnFetcherForTest(fn) { vpnFetcher = fn || fetchVpn; },
   _setProxyTesterForTest(fn) { proxyTester = fn || testProxy; },
   _setProxyStateForTest(pool, master) {
@@ -1189,5 +1304,10 @@ module.exports = {
     exhaustedProxies.clear();
     failedProxies.clear();
   },
-  _getMasterProxyForTest() { return CURRENT_MASTER_PROXY; }
+  _getMasterProxyForTest() { return CURRENT_MASTER_PROXY; },
+  _getProxyPoolForTest() { return [...proxyPool]; },
+  _setProxyCandidateSourceForTest(fn) { proxyCandidateSourceForTest = fn || null; },
+  _setProxyAutoRefillForTest(on) { proxyAutoRefillEnabled = !!on; },
+  _clearIpInfoCacheForTest() { ipInfoCache.clear(); ipInfoInFlight.clear(); },
+  _getIpInfoCacheEntryForTest(ip) { return ipInfoCache.get(ip) || null; }
 };

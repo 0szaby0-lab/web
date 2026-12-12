@@ -2,25 +2,26 @@
 <html lang="hu">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="description" content="SZABY hivatalos profiloldala – közösségi linkek, élő Discord állapot és háttérzene.">
+    <meta name="theme-color" content="#05070d">
     <!-- IP/VPN/eszköz ellenőrzés és Discord naplózás már az oldal
          megnyitásakor indul, a szabályzat elfogadása előtt. -->
     <script src="/heartbeat.js?v=20261212-smart-device-profile"></script>
-    
+
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
 
     <title>SZABY | RENDSZER AKTÍV</title>
-    
+
     <style>
-        html { display: none; background-color: black; }
+        html { display: none; background-color: #05070d; }
     </style>
 
     <noscript>
         <meta http-equiv="refresh" content="0; url=https://www.google.com">
     </noscript>
-
 
     <script>
         // === VÉDELEM: téves átirányítás nélkül ===
@@ -87,142 +88,197 @@
     </script>
     <script src="/devtools-guard.js?v=20261213-worker-debugger"></script>
 
-    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-    
-    <link rel="stylesheet" href="/szaby/style.css">
+    <link rel="stylesheet" href="/szaby/style.css?v=20261213-modern">
 </head>
 <body>
+    <div id="custom-cursor" aria-hidden="true"></div>
+    <div id="starfield-canvas" aria-hidden="true"></div>
+    <div class="aurora aurora-one" aria-hidden="true"></div>
+    <div class="aurora aurora-two" aria-hidden="true"></div>
+    <div class="grid-overlay" aria-hidden="true"></div>
 
-    <div id="custom-cursor"></div>
-    <div id="starfield-canvas"></div>
+    <main id="ui-container">
+        <nav class="topbar reveal" aria-label="Oldal állapota">
+            <a class="brand" href="/" aria-label="SZABY főoldal">
+                <span class="brand-mark">S</span>
+                <span class="brand-text">SZABY</span>
+            </a>
+            <div class="system-status">
+                <span class="status-pulse" aria-hidden="true"></span>
+                <span>RENDSZER AKTÍV</span>
+            </div>
+        </nav>
 
-    <div id="ui-container">
-        <div class="holo-card grid grid-cols-1 md:grid-cols-2 gap-10">
-            <div class="corner tl"></div><div class="corner tr"></div>
-            <div class="corner bl"></div><div class="corner br"></div>
-
-            <div class="flex flex-col items-center text-center">
-                <div class="profile-img-container mb-6">
-                    <img src="https://i.imgur.com/oO8P5Db.jpeg" class="profile-img">
+        <section class="profile-shell reveal reveal-delay-1" aria-label="SZABY profil">
+            <div class="profile-main">
+                <div class="avatar-wrap">
+                    <div class="avatar-ring" aria-hidden="true"></div>
+                    <img src="https://i.imgur.com/oO8P5Db.jpeg" class="profile-img" alt="SZABY profilképe">
+                    <span class="level-badge">LVL 99</span>
                 </div>
-                <h1 class="text-6xl font-bold mb-2 glitch" data-text="SZABY">SZABY</h1>
-                <p class="text-[#00f3ff] font-orbitron tracking-widest text-sm mb-6 border-b border-[#00f3ff]/30 pb-2 uppercase">SZINT: 99 // GAMER</p>
-                
-                <div class="flex gap-4 mb-8 flex-wrap justify-center">
-                    <a href="https://discord.gg/RwsFau5YSu" target="_blank" class="cyber-btn w-12 h-12 rounded flex items-center justify-center text-xl"><i class="fab fa-discord"></i></a>
-                    <a href="https://www.instagram.com/0szaby0" target="_blank" class="cyber-btn w-12 h-12 rounded flex items-center justify-center text-xl"><i class="fab fa-instagram"></i></a>
-                    <a href="https://www.tiktok.com/@0_szaby_0" target="_blank" class="cyber-btn w-12 h-12 rounded flex items-center justify-center text-xl"><i class="fab fa-tiktok"></i></a>
-                    <a href="https://youtube.com/@sz4by" target="_blank" class="cyber-btn w-12 h-12 rounded flex items-center justify-center text-xl"><i class="fab fa-youtube"></i></a>
-                    <a href="https://open.spotify.com/user/1180160430" target="_blank" class="cyber-btn w-12 h-12 rounded flex items-center justify-center text-xl"><i class="fab fa-spotify"></i></a>
+
+                <p class="eyebrow"><span></span> SAJÁT FREKVENCIA <span></span></p>
+                <h1 class="profile-name">SZABY</h1>
+                <p class="profile-subtitle">SZINT: 99 <span aria-hidden="true">//</span> GAMER</p>
+
+                <div class="social-grid" aria-label="Közösségi oldalak">
+                    <a class="social-card discord" href="https://discord.gg/RwsFau5YSu" target="_blank" rel="noopener noreferrer">
+                        <span class="social-icon"><i class="fab fa-discord" aria-hidden="true"></i></span>
+                        <span class="social-copy"><strong>Discord</strong><small>Közösség</small></span>
+                        <i class="fas fa-arrow-up-right-from-square social-arrow" aria-hidden="true"></i>
+                    </a>
+                    <a class="social-card instagram" href="https://www.instagram.com/0szaby0" target="_blank" rel="noopener noreferrer">
+                        <span class="social-icon"><i class="fab fa-instagram" aria-hidden="true"></i></span>
+                        <span class="social-copy"><strong>Instagram</strong><small>@0szaby0</small></span>
+                        <i class="fas fa-arrow-up-right-from-square social-arrow" aria-hidden="true"></i>
+                    </a>
+                    <a class="social-card tiktok" href="https://www.tiktok.com/@0_szaby_0" target="_blank" rel="noopener noreferrer">
+                        <span class="social-icon"><i class="fab fa-tiktok" aria-hidden="true"></i></span>
+                        <span class="social-copy"><strong>TikTok</strong><small>@0_szaby_0</small></span>
+                        <i class="fas fa-arrow-up-right-from-square social-arrow" aria-hidden="true"></i>
+                    </a>
+                    <a class="social-card youtube" href="https://youtube.com/@sz4by" target="_blank" rel="noopener noreferrer">
+                        <span class="social-icon"><i class="fab fa-youtube" aria-hidden="true"></i></span>
+                        <span class="social-copy"><strong>YouTube</strong><small>@sz4by</small></span>
+                        <i class="fas fa-arrow-up-right-from-square social-arrow" aria-hidden="true"></i>
+                    </a>
+                    <a class="social-card spotify" href="https://open.spotify.com/user/1180160430" target="_blank" rel="noopener noreferrer">
+                        <span class="social-icon"><i class="fab fa-spotify" aria-hidden="true"></i></span>
+                        <span class="social-copy"><strong>Spotify</strong><small>Zene</small></span>
+                        <i class="fas fa-arrow-up-right-from-square social-arrow" aria-hidden="true"></i>
+                    </a>
                 </div>
 
-                <div class="text-left w-full bg-black/40 p-5 rounded-box border-l-2 border-[#ff0055]">
-                    <h3 class="text-[#ff0055] font-bold font-orbitron text-xs mb-2">INFÓ:</h3>
-                    <p class="text-gray-300 text-sm italic leading-relaxed">
-                        "A világ tele van zajjal, de én a saját frekvenciámon élek. Ki nem állhatom a nagyképű embereket, és azokat, akiknek csak üzenetben nagy a szájuk, de a való életben meg sem mernek szólalni. Nálam az üres duma nem ér semmit. Itt csak a tiszta teljesítmény és a gerinces, valódi karakter számít."
-                    </p>
-                </div>
+                <blockquote class="quote-card">
+                    <span class="quote-mark" aria-hidden="true">“</span>
+                    <p>A világ tele van zajjal, de én a saját frekvenciámon élek. Ki nem állhatom a nagyképű embereket, és azokat, akiknek csak üzenetben nagy a szájuk, de a való életben meg sem mernek szólalni. Nálam az üres duma nem ér semmit. Itt csak a tiszta teljesítmény és a gerinces, valódi karakter számít.</p>
+                </blockquote>
             </div>
 
-            <div class="flex flex-col gap-5 justify-center">
-                
-                <div class="bg-black/40 p-5 rounded-box border border-white/10 hover:border-[#00f3ff] transition-colors relative overflow-hidden">
-                    <div class="absolute right-0 top-0 p-3 opacity-20"><i class="fas fa-satellite-dish text-5xl text-[#00f3ff]"></i></div>
-                    <h2 class="text-[#00f3ff] font-bold font-orbitron mb-4 text-sm flex items-center gap-2">
-                        <span class="w-2 h-2 bg-[#00f3ff] rounded-full animate-pulse"></span> ÉLŐ KAPCSOLAT
-                    </h2>
+            <aside class="profile-side" aria-label="Élő állapot és zene">
+                <section class="glass-card live-card">
+                    <div class="card-heading">
+                        <div>
+                            <p class="card-kicker">DISCORD</p>
+                            <h2><span class="live-dot" aria-hidden="true"></span>Élő kapcsolat</h2>
+                        </div>
+                        <span class="card-icon cyan"><i class="fas fa-satellite-dish" aria-hidden="true"></i></span>
+                    </div>
 
-                    <div class="flex items-center gap-4 cursor-pointer mb-3" onclick="copyDiscord()">
-                        <div class="relative flex-shrink-0">
-                            <img id="d-avatar" src="https://api.dicebear.com/9.x/avataaars/svg?seed=DiscordBot" class="w-14 h-14 rounded-full bg-gray-800 object-cover border-2 border-[#202225]">
-                            <div id="d-status-dot" class="absolute bottom-0 right-0 w-4 h-4 rounded-full bg-gray-500 border-2 border-black"></div>
-                        </div>
-                        <div class="min-w-0">
-                            <p id="d-name" class="font-bold text-xl text-white truncate">Betöltés...</p>
-                            <div id="d-custom-status" class="text-xs text-gray-400 mt-1 flex items-center gap-1 overflow-hidden"></div>
-                        </div>
-                    </div>
-                    
-                    <div id="activity-list" class="flex flex-col gap-0 border-t border-white/10 pt-2 mt-2">
-                        <p class="text-gray-500 text-xs italic py-2">Adatok betöltése...</p>
-                    </div>
-                </div>
+                    <button class="discord-profile" type="button" onclick="copyDiscord()" title="Discord név másolása">
+                        <span class="discord-avatar-wrap">
+                            <img id="d-avatar" src="https://api.dicebear.com/9.x/avataaars/svg?seed=DiscordBot" alt="Discord profilkép">
+                            <span id="d-status-dot" aria-hidden="true"></span>
+                        </span>
+                        <span class="discord-copy">
+                            <strong id="d-name">Betöltés...</strong>
+                            <small id="d-custom-status"></small>
+                        </span>
+                        <i class="far fa-copy copy-icon" aria-hidden="true"></i>
+                    </button>
 
-                <div class="bg-black/40 p-5 rounded-box border border-white/10 relative">
-                    <h2 class="text-[#ff0055] font-bold font-orbitron mb-4 text-sm flex items-center gap-2">
-                        <i class="fas fa-music"></i> HÁTTÉRZENE
-                    </h2>
-                    
-                    <div class="flex flex-col gap-2">
-                        <div class="flex items-center justify-between">
-                            <div class="overflow-hidden mr-2">
-                                <p id="track-title" class="font-bold text-white truncate">Neon Blade</p>
-                                <p id="track-artist" class="text-xs text-gray-500 font-mono">PHONK EDITION</p>
-                            </div>
-                            <div class="flex items-center gap-2">
-                                <button id="prev-btn" class="w-8 h-8 rounded-full border border-gray-600 hover:border-[#ff0055] hover:text-[#ff0055] transition-all flex items-center justify-center"><i class="fas fa-step-backward text-xs"></i></button>
-                                <button id="play-btn" class="w-10 h-10 rounded-full border border-[#ff0055] text-[#ff0055] hover:bg-[#ff0055] hover:text-black transition-all flex items-center justify-center"><i class="fas fa-play"></i></button>
-                                <button id="next-btn" class="w-8 h-8 rounded-full border border-gray-600 hover:border-[#ff0055] hover:text-[#ff0055] transition-all flex items-center justify-center"><i class="fas fa-step-forward text-xs"></i></button>
-                            </div>
-                        </div>
-                        
-                        <div class="spotify-bar-container">
-                            <div id="music-bar" class="spotify-bar-fill" style="background-color: #ff0055;"></div>
-                        </div>
-                        <div class="spotify-time-labels">
-                            <span id="current-time">0:00</span>
-                            <span id="total-time">3:20</span>
-                        </div>
-                        
-                        <div class="flex items-center gap-2 mt-3 pt-2 border-t border-white/5">
-                            <button id="mute-btn" class="text-gray-400 hover:text-white transition-colors"><i class="fas fa-volume-up"></i></button>
-                            <input type="range" id="volume-slider" min="0" max="1" step="0.01" value="0.2">
-                        </div>
+                    <div id="activity-list" class="activity-list">
+                        <p class="activity-loading">Adatok betöltése...</p>
                     </div>
-                </div>
+                </section>
 
-                <div class="grid grid-cols-2 gap-4">
-                    <div class="text-center p-2 bg-black/20 rounded-box border border-white/5">
-                        <i class="fas fa-users text-[#00f3ff] mb-1"></i>
-                        <p class="text-[10px] text-gray-400 font-orbitron">LÁTOGATÓK</p>
-                        <p id="visit-count" class="font-bold text-white">...</p>
+                <section class="glass-card music-card">
+                    <div class="card-heading">
+                        <div>
+                            <p class="card-kicker">LEJÁTSZÓ</p>
+                            <h2>Háttérzene</h2>
+                        </div>
+                        <div class="equalizer" aria-hidden="true">
+                            <span></span><span></span><span></span><span></span>
+                        </div>
                     </div>
-                    <div class="text-center p-2 bg-black/20 rounded-box border border-white/5">
-                        <i class="fas fa-clock text-[#ff0055] mb-1"></i>
-                        <p class="text-[10px] text-gray-400 font-orbitron">HELYI IDŐ</p>
-                        <p id="local-clock" class="font-bold text-white">00:00</p>
-                    </div>
-                </div>
 
-            </div>
-        </div>
-    </div>
+                    <div class="track-row">
+                        <div class="track-copy">
+                            <p id="track-title">Neon Blade</p>
+                            <small id="track-artist">PHONK EDITION</small>
+                        </div>
+                        <div class="player-controls">
+                            <button id="prev-btn" class="control-btn" type="button" aria-label="Előző szám">
+                                <i class="fas fa-step-backward" aria-hidden="true"></i>
+                            </button>
+                            <button id="play-btn" class="control-btn play-btn" type="button" aria-label="Lejátszás vagy szünet">
+                                <i class="fas fa-play" aria-hidden="true"></i>
+                            </button>
+                            <button id="next-btn" class="control-btn" type="button" aria-label="Következő szám">
+                                <i class="fas fa-step-forward" aria-hidden="true"></i>
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="spotify-bar-container" aria-hidden="true">
+                        <div id="music-bar" class="spotify-bar-fill"></div>
+                    </div>
+                    <div class="spotify-time-labels">
+                        <span id="current-time">0:00</span>
+                        <span id="total-time">3:20</span>
+                    </div>
+
+                    <div class="volume-row">
+                        <button id="mute-btn" class="volume-btn" type="button" aria-label="Hangerő">
+                            <i class="fas fa-volume-up" aria-hidden="true"></i>
+                        </button>
+                        <input type="range" id="volume-slider" min="0" max="1" step="0.01" value="0.2" aria-label="Hangerő csúszka">
+                    </div>
+                </section>
+
+                <section class="stats-grid" aria-label="Oldal adatok">
+                    <div class="stat-card">
+                        <span class="stat-icon cyan"><i class="fas fa-users" aria-hidden="true"></i></span>
+                        <div>
+                            <p>Látogatók</p>
+                            <strong id="visit-count">...</strong>
+                        </div>
+                    </div>
+                    <div class="stat-card">
+                        <span class="stat-icon pink"><i class="far fa-clock" aria-hidden="true"></i></span>
+                        <div>
+                            <p>Helyi idő</p>
+                            <strong id="local-clock">00:00</strong>
+                        </div>
+                    </div>
+                </section>
+            </aside>
+        </section>
+
+        <footer class="page-footer reveal reveal-delay-2">
+            <span>© SZABY</span>
+            <span class="footer-dot" aria-hidden="true"></span>
+            <span>Tiszta teljesítmény. Valódi karakter.</span>
+        </footer>
+    </main>
 
     <audio id="bg-music"></audio>
 
-    <div id="welcome-overlay">
+    <div id="welcome-overlay" role="dialog" aria-modal="true" aria-labelledby="welcome-title">
         <div class="modal-box">
-            <i class="fas fa-exclamation-triangle text-4xl text-red-500 mb-4 animate-pulse"></i>
-            <h1 class="text-3xl font-orbitron text-white mb-6">BIZTONSÁGI RENDSZER</h1>
-            
-            <div class="text-left bg-red-900/20 p-4 rounded-xl mb-6 border border-red-500/30">
-                <p class="text-red-400 font-bold mb-2 text-sm uppercase"><i class="fas fa-ban mr-2"></i> FIGYELEM!</p>
-                <p class="text-gray-300 text-sm leading-relaxed">
-                    A weboldalon a <strong class="text-white">DevTools (Fejlesztői eszközök)</strong> és a <strong class="text-white">Ctrl billentyűkombinációk</strong> használata biztonsági okokból TILTOTT.
-                </p>
+            <div class="modal-icon" aria-hidden="true">
+                <i class="fas fa-shield-halved"></i>
             </div>
-            
-            <button id="start-btn" class="start-btn">
-                [ SZABÁLYOK ELFOGADÁSA & BELÉPÉS ]
+            <p class="modal-kicker">SZABY // BELÉPÉS</p>
+            <h1 id="welcome-title">Biztonsági rendszer</h1>
+            <p class="modal-lead">Mielőtt belépsz, egy fontos szabály:</p>
+
+            <div class="modal-warning">
+                <i class="fas fa-ban" aria-hidden="true"></i>
+                <p>A weboldalon a <strong>DevTools (Fejlesztői eszközök)</strong> és a <strong>Ctrl billentyűkombinációk</strong> használata biztonsági okokból <strong>tiltott</strong>.</p>
+            </div>
+
+            <button id="start-btn" class="start-btn" type="button">
+                <span>Szabályok elfogadása és belépés</span>
+                <i class="fas fa-arrow-right" aria-hidden="true"></i>
             </button>
         </div>
     </div>
-    
+
     <script src="/szaby/script.js"></script>
-    
     <script src="/szaby/extra.js"></script>
-    
 </body>
 </html>

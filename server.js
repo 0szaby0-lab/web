@@ -461,7 +461,12 @@ function normalizeIpApi(data, ip) {
     isp: data.isp,
     timezone: data.timezone,
     timezone_name: data.timezone,
-    currency_code: data.currency
+    currency_code: data.currency,
+    type: data.mobile ? 'Mobil'
+      : data.hosting ? 'Hosting / adatközpont'
+      : data.proxy ? 'Proxy / VPN'
+      : (data.proxy === false && data.hosting === false && data.mobile === false)
+        ? 'Lakossági' : undefined
   };
 }
 
@@ -480,7 +485,7 @@ const GEO_PROVIDERS = [
     name: 'ip-api.com',
     url: ip => 'http://ip-api.com/json/' + ip +
       '?fields=status,message,continent,continentCode,country,countryCode,' +
-      'regionName,city,lat,lon,timezone,currency,isp,org,as,query',
+      'regionName,city,lat,lon,timezone,currency,isp,org,as,query,proxy,hosting,mobile',
     normalize: normalizeIpApi
   }
 ];
@@ -577,6 +582,7 @@ async function refreshProxyPool() {
     // proxy, el nem fogynak a jelöltek, vagy el nem érjük a felső korlátot.
     const results = [];
     let tested = 0;
+    const previousMaster = CURRENT_MASTER_PROXY;
     while (selectFastProxies(results).length < PROXY_TARGET_COUNT &&
            queue.length && tested < PROXY_MAX_CANDIDATES) {
       const batch = queue.splice(0,
@@ -607,7 +613,7 @@ async function refreshProxyPool() {
     proxyPool = fast.map(r => r.candidate);
     if (fast.length) {
       const best = fast[0].candidate;
-      const changed = best !== CURRENT_MASTER_PROXY;
+      const changed = best !== previousMaster;
       CURRENT_MASTER_PROXY = best;
       console.log(`✅ Gyors proxy készlet: ${fast.length} db maradt bent ` +
         `(max ${PROXY_MAX_MS} ms, ${tested} jelölt tesztelve), ` +
@@ -643,43 +649,220 @@ function scheduleProxyRefresh() {
 // Ugyanazt az IP-t a gyorsítótár ideje alatt csak egyszer kérdezzük le,
 // így a napi limiteket sokkal nehezebb elérni.
 // ==========================================
+// ==========================================
+// GEO MEZŐK KIEGÉSZÍTÉSE
+// A szolgáltatók (főleg ip-api.com) nem adnak zászlót, fővárost,
+// hívószámot, szomszédokat és valuta részleteket. Ezeket beágyazott
+// ország-/valutatáblából töltjük ki országkód alapján, a zászlót pedig
+// emoji formában az országkódból képezzük. Az időzóna GMT eltolását és
+// a nyári idő eltolást az Intl API-val számoljuk az időzóna nevéből.
+// Amely mezőre így sincs adat, az nem szerepel a naplóban (nem
+// „Ismeretlen” felirattal).
+// ==========================================
+const COUNTRY_INFO = {
+  RO: { capital: 'Bukarest', phone: '+40', neighbours: 'Bulgária, Magyarország, Moldova, Szerbia, Ukrajna', currency: 'RON' },
+  HU: { capital: 'Budapest', phone: '+36', neighbours: 'Ausztria, Horvátország, Románia, Szerbia, Szlovákia, Szlovénia, Ukrajna', currency: 'HUF' },
+  MD: { capital: 'Chișinău', phone: '+373', neighbours: 'Románia, Ukrajna', currency: 'MDL' },
+  UA: { capital: 'Kijev', phone: '+380', neighbours: 'Belarusz, Lengyelország, Magyarország, Moldova, Oroszország, Románia, Szlovákia', currency: 'UAH' },
+  RS: { capital: 'Belgrád', phone: '+381', neighbours: 'Albánia, Bosznia-Hercegovina, Bulgária, Észak-Macedónia, Horvátország, Koszovó, Magyarország, Montenegró, Románia', currency: 'RSD' },
+  BG: { capital: 'Szófia', phone: '+359', neighbours: 'Észak-Macedónia, Görögország, Románia, Szerbia, Törökország', currency: 'BGN' },
+  AT: { capital: 'Bécs', phone: '+43', neighbours: 'Csehország, Magyarország, Németország, Olaszország, Svájc, Szlovákia, Szlovénia', currency: 'EUR' },
+  SK: { capital: 'Pozsony', phone: '+421', neighbours: 'Ausztria, Csehország, Lengyelország, Magyarország, Ukrajna', currency: 'EUR' },
+  HR: { capital: 'Zágráb', phone: '+385', neighbours: 'Bosznia-Hercegovina, Magyarország, Montenegró, Szerbia, Szlovénia', currency: 'EUR' },
+  SI: { capital: 'Ljubljana', phone: '+386', neighbours: 'Ausztria, Horvátország, Magyarország, Olaszország', currency: 'EUR' },
+  CZ: { capital: 'Prága', phone: '+420', neighbours: 'Ausztria, Lengyelország, Németország, Szlovákia', currency: 'CZK' },
+  PL: { capital: 'Varsó', phone: '+48', neighbours: 'Belarusz, Csehország, Litvánia, Németország, Oroszország, Szlovákia, Ukrajna', currency: 'PLN' },
+  DE: { capital: 'Berlin', phone: '+49', neighbours: 'Ausztria, Belgium, Csehország, Dánia, Franciaország, Hollandia, Lengyelország, Luxemburg, Svájc', currency: 'EUR' },
+  FR: { capital: 'Párizs', phone: '+33', neighbours: 'Andorra, Belgium, Luxemburg, Monaco, Németország, Olaszország, Spanyolország, Svájc', currency: 'EUR' },
+  IT: { capital: 'Róma', phone: '+39', neighbours: 'Ausztria, Franciaország, San Marino, Svájc, Szlovénia, Vatikán', currency: 'EUR' },
+  ES: { capital: 'Madrid', phone: '+34', neighbours: 'Andorra, Franciaország, Portugália', currency: 'EUR' },
+  PT: { capital: 'Lisszabon', phone: '+351', neighbours: 'Spanyolország', currency: 'EUR' },
+  NL: { capital: 'Amszterdam', phone: '+31', neighbours: 'Belgium, Németország', currency: 'EUR' },
+  BE: { capital: 'Brüsszel', phone: '+32', neighbours: 'Franciaország, Hollandia, Luxemburg, Németország', currency: 'EUR' },
+  CH: { capital: 'Bern', phone: '+41', neighbours: 'Ausztria, Franciaország, Liechtenstein, Németország, Olaszország', currency: 'CHF' },
+  GB: { capital: 'London', phone: '+44', neighbours: 'Írország', currency: 'GBP' },
+  IE: { capital: 'Dublin', phone: '+353', neighbours: 'Egyesült Királyság', currency: 'EUR' },
+  DK: { capital: 'Koppenhága', phone: '+45', neighbours: 'Németország', currency: 'DKK' },
+  SE: { capital: 'Stockholm', phone: '+46', neighbours: 'Finnország, Norvégia', currency: 'SEK' },
+  NO: { capital: 'Oslo', phone: '+47', neighbours: 'Finnország, Oroszország, Svédország', currency: 'NOK' },
+  FI: { capital: 'Helsinki', phone: '+358', neighbours: 'Norvégia, Oroszország, Svédország', currency: 'EUR' },
+  EE: { capital: 'Tallinn', phone: '+372', neighbours: 'Lettország, Oroszország', currency: 'EUR' },
+  LV: { capital: 'Riga', phone: '+371', neighbours: 'Belarusz, Észtország, Litvánia, Oroszország', currency: 'EUR' },
+  LT: { capital: 'Vilnius', phone: '+370', neighbours: 'Belarusz, Lengyelország, Lettország, Oroszország', currency: 'EUR' },
+  GR: { capital: 'Athén', phone: '+30', neighbours: 'Albánia, Bulgária, Észak-Macedónia, Törökország', currency: 'EUR' },
+  TR: { capital: 'Ankara', phone: '+90', neighbours: 'Bulgária, Görögország, Grúzia, Irak, Irán, Örményország, Szíria', currency: 'TRY' },
+  RU: { capital: 'Moszkva', phone: '+7', neighbours: 'Azerbajdzsán, Belarusz, Észtország, Finnország, Grúzia, Kazahsztán, Kína, Lettország, Litvánia, Mongólia, Norvégia, Ukrajna', currency: 'RUB' },
+  US: { capital: 'Washington', phone: '+1', neighbours: 'Kanada, Mexikó', currency: 'USD' },
+  CA: { capital: 'Ottawa', phone: '+1', neighbours: 'Amerikai Egyesült Államok', currency: 'CAD' },
+  MX: { capital: 'Mexikóváros', phone: '+52', neighbours: 'Amerikai Egyesült Államok, Belize, Guatemala', currency: 'MXN' },
+  BR: { capital: 'Brasília', phone: '+55', neighbours: 'Argentína, Bolívia, Francia Guyana, Guyana, Kolumbia, Paraguay, Peru, Suriname, Uruguay, Venezuela', currency: 'BRL' },
+  CN: { capital: 'Peking', phone: '+86', neighbours: 'Afganisztán, Bhután, India, Kazahsztán, Kirgizisztán, Laosz, Mongólia, Mianmar, Nepál, Oroszország, Pakisztán, Tádzsikisztán, Vietnam', currency: 'CNY' },
+  JP: { capital: 'Tokió', phone: '+81', neighbours: 'nincs szárazföldi szomszédja', currency: 'JPY' },
+  KR: { capital: 'Szöul', phone: '+82', neighbours: 'Észak-Korea', currency: 'KRW' },
+  IN: { capital: 'Újdelhi', phone: '+91', neighbours: 'Banglades, Bhután, Kína, Mianmar, Nepál, Pakisztán', currency: 'INR' },
+  AU: { capital: 'Canberra', phone: '+61', neighbours: 'nincs szárazföldi szomszédja', currency: 'AUD' },
+  NZ: { capital: 'Wellington', phone: '+64', neighbours: 'nincs szárazföldi szomszédja', currency: 'NZD' },
+  ZA: { capital: 'Pretória', phone: '+27', neighbours: 'Botswana, Lesotho, Mozambik, Namíbia, Szváziföld, Zimbabwe', currency: 'ZAR' },
+  EG: { capital: 'Kairó', phone: '+20', neighbours: 'Izrael, Líbia, Szudán', currency: 'EGP' },
+  AE: { capital: 'Abu-Dzabi', phone: '+971', neighbours: 'Omán, Szaúd-Arábia', currency: 'AED' },
+  IL: { capital: 'Jeruzsálem', phone: '+972', neighbours: 'Egyiptom, Jordánia, Libanon, Szíria', currency: 'ILS' }
+};
+
+const CURRENCY_INFO = {
+  RON: { name: 'Román lej', symbol: 'lei', plural: 'lei' },
+  HUF: { name: 'Magyar forint', symbol: 'Ft', plural: 'forint' },
+  EUR: { name: 'Euró', symbol: '€', plural: 'euró' },
+  MDL: { name: 'Moldovai lej', symbol: 'L', plural: 'lej' },
+  UAH: { name: 'Ukrán hrivnya', symbol: '₴', plural: 'hrivnya' },
+  RSD: { name: 'Szerb dinár', symbol: 'din.', plural: 'dinár' },
+  BGN: { name: 'Bolgár leva', symbol: 'лв', plural: 'leva' },
+  CZK: { name: 'Cseh korona', symbol: 'Kč', plural: 'korona' },
+  PLN: { name: 'Lengyel złoty', symbol: 'zł', plural: 'złoty' },
+  CHF: { name: 'Svájci frank', symbol: 'CHF', plural: 'frank' },
+  GBP: { name: 'Brit font', symbol: '£', plural: 'font' },
+  DKK: { name: 'Dán korona', symbol: 'kr', plural: 'korona' },
+  SEK: { name: 'Svéd korona', symbol: 'kr', plural: 'korona' },
+  NOK: { name: 'Norvég korona', symbol: 'kr', plural: 'korona' },
+  TRY: { name: 'Török líra', symbol: '₺', plural: 'líra' },
+  RUB: { name: 'Orosz rubel', symbol: '₽', plural: 'rubel' },
+  USD: { name: 'Amerikai dollár', symbol: '$', plural: 'dollár' },
+  CAD: { name: 'Kanadai dollár', symbol: '$', plural: 'dollár' },
+  MXN: { name: 'Mexikói peso', symbol: '$', plural: 'peso' },
+  BRL: { name: 'Brazil real', symbol: 'R$', plural: 'real' },
+  CNY: { name: 'Kínai jüan', symbol: '¥', plural: 'jüan' },
+  JPY: { name: 'Japán jen', symbol: '¥', plural: 'jen' },
+  KRW: { name: 'Dél-koreai von', symbol: '₩', plural: 'von' },
+  INR: { name: 'Indiai rúpia', symbol: '₹', plural: 'rúpia' },
+  AUD: { name: 'Ausztrál dollár', symbol: '$', plural: 'dollár' },
+  NZD: { name: 'Új-zélandi dollár', symbol: '$', plural: 'dollár' },
+  ZAR: { name: 'Dél-afrikai rand', symbol: 'R', plural: 'rand' },
+  EGP: { name: 'Egyiptomi font', symbol: 'E£', plural: 'font' },
+  AED: { name: 'Emírségekbeli dirham', symbol: 'د.إ', plural: 'dirham' },
+  ILS: { name: 'Izraeli sékel', symbol: '₪', plural: 'sékel' }
+};
+
+// Országkódból zászló emoji (regionális indikátor betűk).
+function countryFlagEmoji(countryCode) {
+  const code = String(countryCode || '').trim().toUpperCase();
+  if (!/^[A-Z]{2}$/.test(code)) return null;
+  return String.fromCodePoint(...[...code].map(c => 0x1F1E6 + c.charCodeAt(0) - 65));
+}
+
+// Egy időzóna UTC eltolása percben egy adott időpontban, Intl API-val.
+function timezoneOffsetMinutes(timeZone, date = new Date()) {
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone, hourCycle: 'h23',
+      year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', second: '2-digit'
+    }).formatToParts(date);
+    const v = {};
+    for (const part of parts) v[part.type] = part.value;
+    const asUtc = Date.UTC(+v.year, +v.month - 1, +v.day, +v.hour, +v.minute, +v.second);
+    return Math.round((asUtc - date.getTime()) / 60000);
+  } catch { return null; }
+}
+
+function formatUtcOffset(minutes) {
+  if (!Number.isFinite(minutes)) return null;
+  const sign = minutes < 0 ? '-' : '+';
+  const abs = Math.abs(minutes);
+  const hh = String(Math.floor(abs / 60)).padStart(2, '0');
+  const mm = String(abs % 60).padStart(2, '0');
+  return `UTC${sign}${hh}:${mm}`;
+}
+
+// Hiányzó geo mezők kitöltése táblából / számolással. A szolgáltatótól
+// kapott érték mindig elsőbbséget élvez.
+function enrichGeoData(geo) {
+  const g = { ...(geo || {}) };
+  const code = String(g.country_code || '').trim().toUpperCase() || null;
+  if (code) g.country_code = code;
+  const country = code ? COUNTRY_INFO[code] : null;
+  if (!g.country_flag) g.country_flag = countryFlagEmoji(code) || undefined;
+  if (country) {
+    if (!g.country_capital) g.country_capital = country.capital;
+    if (!g.country_phone) g.country_phone = country.phone;
+    if (!g.country_neighbours) g.country_neighbours = country.neighbours;
+    if (!g.currency_code) g.currency_code = country.currency;
+  }
+  const currency = g.currency_code ? CURRENCY_INFO[String(g.currency_code).toUpperCase()] : null;
+  if (currency) {
+    if (!g.currency) g.currency = currency.name;
+    if (!g.currency_symbol) g.currency_symbol = currency.symbol;
+    if (!g.currency_plural) g.currency_plural = currency.plural;
+  }
+  // Időzóna GMT eltolás + nyári idő eltolás számolása, ha a szolgáltató
+  // nem adta meg (pl. ip-api.com csak az időzóna nevét adja).
+  const tzName = g.timezone || g.timezone_name;
+  if (tzName && (g.timezone_gmtOffset === undefined || g.timezone_gmtOffset === null ||
+                 g.timezone_dstOffset === undefined || g.timezone_dstOffset === null ||
+                 !g.timezone_gmt)) {
+    const now = new Date();
+    const offsetMin = timezoneOffsetMinutes(tzName, now);
+    if (offsetMin !== null) {
+      // Téli (alap) eltolás: a januári és júliusi eltolás közül a kisebb.
+      const jan = timezoneOffsetMinutes(tzName, new Date(Date.UTC(now.getUTCFullYear(), 0, 15)));
+      const jul = timezoneOffsetMinutes(tzName, new Date(Date.UTC(now.getUTCFullYear(), 6, 15)));
+      const standardMin = Math.min(jan ?? offsetMin, jul ?? offsetMin);
+      if (g.timezone_gmtOffset === undefined || g.timezone_gmtOffset === null) {
+        g.timezone_gmtOffset = offsetMin * 60; // másodperc, ahogy a szolgáltatók adják
+      }
+      if (g.timezone_dstOffset === undefined || g.timezone_dstOffset === null) {
+        g.timezone_dstOffset = Math.max(0, offsetMin - standardMin) * 60;
+      }
+      if (!g.timezone_gmt) g.timezone_gmt = formatUtcOffset(offsetMin);
+    }
+  }
+  return g;
+}
+
 function formatGeoData(geo, pageUrl, fallbackIp) {
-  const g = geo || {};
+  const g = enrichGeoData(geo);
   // Az IP-cím mindig a látogató valódi IP-je legyen, akkor is, ha a geo
   // lekérdezés nem adott vissza ip mezőt.
-  const ipText = fallbackIp || g.ip || 'Ismeretlen';
-  return (
-    (pageUrl ? `**Oldal:** ${pageUrl}\n` : '') +
-    `**IP-cím:** ${ipText}\n` +
-    `**Sikeres lekérdezés:** ${g.success ?? 'Ismeretlen'}\n` +
-    `**Geo szolgáltató:** ${g.provider || 'Ismeretlen'}\n` +
-    `**Típus:** ${g.type || 'Ismeretlen'}\n` +
-    `**Kontinens:** ${g.continent || 'Ismeretlen'}\n` +
-    `**Kontinens kód:** ${g.continent_code || 'Ismeretlen'}\n` +
-    `**Ország:** ${g.country || 'Ismeretlen'}\n` +
-    `**Országkód:** ${g.country_code || 'Ismeretlen'}\n` +
-    `**Ország zászló:** ${g.country_flag || 'Ismeretlen'}\n` +
-    `**Főváros:** ${g.country_capital || 'Ismeretlen'}\n` +
-    `**Ország hívószám:** ${g.country_phone || 'Ismeretlen'}\n` +
-    `**Szomszédos országok:** ${g.country_neighbours || 'Ismeretlen'}\n` +
-    `**Régió:** ${g.region || 'Ismeretlen'}\n` +
-    `**Város:** ${g.city || 'Ismeretlen'}\n` +
-    `**Szélesség:** ${g.latitude ?? 'Ismeretlen'}\n` +
-    `**Hosszúság:** ${g.longitude ?? 'Ismeretlen'}\n` +
-    `**ASN:** ${g.asn || 'Ismeretlen'}\n` +
-    `**Szervezet:** ${g.org || 'Ismeretlen'}\n` +
-    `**Hálózat:** ${g.isp || 'Ismeretlen'}\n` +
-    `**Időzóna:** ${g.timezone || 'Ismeretlen'}\n` +
-    `**Időzóna neve:** ${g.timezone_name || 'Ismeretlen'}\n` +
-    `**Időzóna nyári idő eltolás:** ${g.timezone_dstOffset ?? 'Ismeretlen'}\n` +
-    `**Időzóna GMT eltolás:** ${g.timezone_gmtOffset ?? 'Ismeretlen'}\n` +
-    `**Időzóna GMT:** ${g.timezone_gmt || 'Ismeretlen'}\n` +
-    `**Valuta:** ${g.currency || 'Ismeretlen'}\n` +
-    `**Valuta kód:** ${g.currency_code || 'Ismeretlen'}\n` +
-    `**Valuta szimbólum:** ${g.currency_symbol || 'Ismeretlen'}\n` +
-    `**Valuta árfolyam:** ${g.currency_rates ?? 'Ismeretlen'}\n` +
-    `**Valuta többes:** ${g.currency_plural || 'Ismeretlen'}\n`
-  );
+  const ipText = fallbackIp || g.ip || null;
+  const offsetText = seconds => Number.isFinite(seconds)
+    ? formatUtcOffset(Math.round(seconds / 60)) : null;
+  const lines = [];
+  const add = (label, value) => {
+    if (value !== undefined && value !== null && value !== '') {
+      lines.push(`**${label}:** ${value}`);
+    }
+  };
+  add('Oldal', pageUrl);
+  add('IP-cím', ipText);
+  add('Sikeres lekérdezés', g.success);
+  add('Geo szolgáltató', g.provider);
+  add('Típus', g.type);
+  add('Kontinens', g.continent);
+  add('Kontinens kód', g.continent_code);
+  add('Ország', g.country);
+  add('Országkód', g.country_code);
+  add('Ország zászló', g.country_flag);
+  add('Főváros', g.country_capital);
+  add('Ország hívószám', g.country_phone);
+  add('Szomszédos országok', g.country_neighbours);
+  add('Régió', g.region);
+  add('Város', g.city);
+  add('Szélesség', g.latitude);
+  add('Hosszúság', g.longitude);
+  add('ASN', g.asn);
+  add('Szervezet', g.org);
+  add('Hálózat', g.isp);
+  add('Időzóna', g.timezone);
+  add('Időzóna neve', g.timezone_name);
+  add('Időzóna nyári idő eltolás', Number.isFinite(g.timezone_dstOffset)
+    ? `+${(g.timezone_dstOffset / 3600).toString().replace('.', ',')} óra` : null);
+  add('Időzóna GMT eltolás', offsetText(g.timezone_gmtOffset));
+  add('Időzóna GMT', g.timezone_gmt);
+  add('Valuta', g.currency);
+  add('Valuta kód', g.currency_code);
+  add('Valuta szimbólum', g.currency_symbol);
+  // Árfolyam csak akkor szerepel, ha a szolgáltató megbízhatóan megadta.
+  add('Valuta árfolyam', g.currency_rates);
+  add('Valuta többes', g.currency_plural);
+  return lines.join('\n') + '\n';
 }
 
 // Geo lekérdezés MINDIG proxyval, szolgáltató lánccal (ipwhois.app ->
@@ -1467,7 +1650,8 @@ module.exports = {
   // Teszteléshez (mockolt HTTP-vel, hálózat nélkül):
   fetchGeo, isGeoLimitResponse, isProviderLimitResponse, geoFailureReason,
   GEO_PROVIDERS, testProxy, isProxyExhausted, selectFastProxies,
-  refreshProxyPool, getIpInfo, formatGeoData, ensureProxyRefill,
+  refreshProxyPool, getIpInfo, formatGeoData, enrichGeoData,
+  countryFlagEmoji, timezoneOffsetMinutes, ensureProxyRefill,
   _setVpnFetcherForTest(fn) { vpnFetcher = fn || fetchVpn; },
   _setProxyTesterForTest(fn) { proxyTester = fn || testProxy; },
   _setProxyStateForTest(pool, master) {

@@ -27,6 +27,13 @@ Express alapú weboldal szerver Discord naplózással és IP védelemmel.
   működik; ez az `ALLOW_DIRECT_GEO=false` beállítással teljesen kikapcsolható,
   ilyenkor a napló geo adat nélkül megy ki. A limit miatti váltást a Discord
   proxy-értesítés is jelzi (spam védelemmel, legfeljebb félóránként).
+- **Teljes geo napló**: a zászló emoji országkódból képződik, a főváros,
+  hívószám, szomszédos országok és valuta adatok beágyazott
+  ország-/valutatáblából töltődnek ki (RO és HU teljes), az időzóna GMT
+  és nyári idő eltolás az Intl API-val számolódik, a típus pedig az
+  ip-api.com proxy/hosting/mobile mezőiből jön. Amely mezőre nincs adat,
+  az nem szerepel a naplóban „Ismeretlen” felirattal; valuta árfolyam csak
+  akkor jelenik meg, ha a szolgáltató megadta.
 - **VPN/proxy ellenőrzés**: proxycheck.io alapján; ismert VPN-es IP tiltott
   oldalt kap. Az eredmény IP-nként 24 órára gyorsítótárazódik, így a napi
   limitet nehéz elérni.

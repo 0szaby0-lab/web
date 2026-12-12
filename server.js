@@ -96,7 +96,23 @@ function getClientIp(req) {
   if (TRUST_CLOUDFLARE && req.headers['cf-connecting-ip']) {
     return normalizeIp(req.headers['cf-connecting-ip']);
   }
-  return normalizeIp(req.ip || req.socket.remoteAddress || '');
+  const direct = normalizeIp(req.ip || req.socket?.remoteAddress || '');
+  if (direct && !isPrivateIp(direct)) return direct;
+  // Render (és hasonló hoszting) mögött a req.ip belső/privát cím lehet,
+  // ha a trust proxy ugrásszám kevés: ilyenkor a látogató naplózás az
+  // isPrivateIp ágon csendben elmaradt. Tartalékként az X-Forwarded-For
+  // fejlécből vesszük az első nyilvános címet (ezt a platform proxyja
+  // állítja/belefűzi). Nyilvános req.ip esetén sosem nyúlunk a fejléchez.
+  const forwarded = req.headers['x-forwarded-for'];
+  if (forwarded) {
+    for (const part of String(forwarded).split(',')) {
+      const candidate = normalizeIp(part.trim()
+        .replace(/^\[(.*)\](?::\d+)?$/, '$1')
+        .replace(/^(\d+\.\d+\.\d+\.\d+):\d+$/, '$1'));
+      if (candidate && !isPrivateIp(candidate)) return candidate;
+    }
+  }
+  return direct;
 }
 
 function isPrivateIp(ip) {
@@ -115,8 +131,11 @@ const MY_IPS = (process.env.H_MY_IP || process.env.MY_IP || '')
   .split(',').map(s => normalizeIp(s)).filter(Boolean);
 
 async function postWebhook(url, payload) {
-  if (!url) return;
   const label = payload?.embeds?.[0]?.title || payload?.username || 'üzenet';
+  if (!url) {
+    console.warn(`⚠️ Discord napló kihagyva (webhook nincs beállítva): ${label}`);
+    return;
+  }
   try {
     const res = await axios.post(url, payload, { timeout: 8000 });
     console.log(`📨 Discord napló elküldve: ${label} (HTTP ${res.status})`);
@@ -378,7 +397,7 @@ async function refreshProxyPool() {
   async function worker() {
     while (queue.length) {
       const candidate = queue.shift();
-      const latency = await testProxy(candidate);
+      const latency = await proxyTester(candidate);
       if (latency !== null) results.push({ candidate, latency });
     }
   }
@@ -568,6 +587,10 @@ async function fetchVpn(ip) {
   return false;
 }
 
+// Teszteléshez injektálható (mock), élesben a valódi lekérdezések futnak.
+let vpnFetcher = fetchVpn;
+let proxyTester = testProxy;
+
 const ipInfoCache = new Map(); // ip -> { geo, vpn, expires }
 const ipInfoInFlight = new Map();
 
@@ -584,7 +607,7 @@ async function getIpInfo(ip) {
   if (ipInfoInFlight.has(ip)) return ipInfoInFlight.get(ip);
   const promise = (async () => {
     try {
-      const [geo, vpn] = await Promise.all([fetchGeo(ip), fetchVpn(ip)]);
+      const [geo, vpn] = await Promise.all([fetchGeo(ip), vpnFetcher(ip)]);
       const entry = { geo, vpn, expires: Date.now() + IP_CACHE_MS };
       // Akkor is gyorsítótárba kerül, ha a napló már időtúllépés miatt
       // geo adat nélkül kiment: a következő látogatás már gyors lesz.
@@ -791,10 +814,14 @@ app.use((req, res, next) => {
 
   const ip = getClientIp(req);
   const fullUrl = `${req.protocol}://${req.get('host')}${req.originalUrl}`;
+  console.log(`👀 HTML látogatás: ${req.method} ${req.path} IP: ${ip || 'ismeretlen'}`);
 
   if (!MY_IPS.includes(ip) && !WHITELISTED_IPS.includes(ip)) {
     const cached = getCachedIpInfo(ip);
-    if (cached && cached.vpn) return sendBannedPage(res, 'banned-vpn.html');
+    if (cached && cached.vpn) {
+      console.log(`🔕 Látogató napló kihagyva (gyorsítótár szerint VPN, tiltott oldal): ${ip}`);
+      return sendBannedPage(res, 'banned-vpn.html');
+    }
   }
 
   countVisit(ip);
@@ -809,8 +836,15 @@ app.use((req, res, next) => {
 });
 
 async function processVisitor(ip, fullUrl, visitor) {
-  if (MY_IPS.includes(ip) || isPrivateIp(ip)) {
-    visitor.country = 'Helyi/saját';
+  if (MY_IPS.includes(ip)) {
+    visitor.country = 'Saját';
+    console.log(`🔕 Látogató napló kihagyva (saját IP, H_MY_IP): ${ip}`);
+    return;
+  }
+  if (isPrivateIp(ip)) {
+    visitor.country = 'Helyi';
+    console.log('🔕 Látogató napló kihagyva (privát/belső IP, ' +
+      `nincs nyilvános X-Forwarded-For): ${ip || 'ismeretlen'}`);
     return;
   }
   let info;
@@ -836,10 +870,15 @@ async function processVisitor(ip, fullUrl, visitor) {
   // Naplózás minden HTML látogatásnál, ahogy eddig. A gyorsítótár csak
   // a geo/VPN API lekérdezéseket spórolja meg, a naplóüzenetet nem nyomja el.
   // (LOG_EVERY_VISIT=false esetén csak friss lekérdezésnél naplóz.)
-  if (info.fromCache && !LOG_EVERY_VISIT) return;
+  if (info.fromCache && !LOG_EVERY_VISIT) {
+    console.log(`🔕 Látogató napló kihagyva (gyorsítótár + LOG_EVERY_VISIT=false): ${ip}`);
+    return;
+  }
 
   if (info.vpn) {
-    if (!WHITELISTED_IPS.includes(ip)) {
+    if (WHITELISTED_IPS.includes(ip)) {
+      console.log(`🔕 VPN napló kihagyva (fehérlistás IP, ALLOWED_VPN_IPS): ${ip}`);
+    } else {
       await postWebhook(VPN_WEBHOOK, {
         username: 'VPN Figyelő',
         embeds: [{
@@ -1138,9 +1177,12 @@ if (require.main === module) {
 }
 
 module.exports = {
-  app, parseProxyList, normalizeIp, isPrivateIp,
+  app, parseProxyList, normalizeIp, isPrivateIp, getClientIp,
   // Teszteléshez (mockolt HTTP-vel, hálózat nélkül):
   fetchGeo, isGeoLimitResponse, isProxyExhausted, selectFastProxies,
+  refreshProxyPool,
+  _setVpnFetcherForTest(fn) { vpnFetcher = fn || fetchVpn; },
+  _setProxyTesterForTest(fn) { proxyTester = fn || testProxy; },
   _setProxyStateForTest(pool, master) {
     proxyPool = [...pool];
     CURRENT_MASTER_PROXY = master || null;

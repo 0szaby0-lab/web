@@ -88,6 +88,13 @@ const PROXY_REFILL_WAIT_MS = Math.max(0,
 const GEO_FAIL_CACHE_MS = Math.max(0,
   parseInt(process.env.GEO_FAIL_CACHE_MS || String(3 * 60 * 1000), 10) || 3 * 60 * 1000);
 const DATA_DIR = process.env.DATA_DIR || __dirname;
+// Fájlvédelem: statikus fájlok (kép, zene, videó, JS, CSS) csak az
+// oldal saját kéréseire töltődnek be. Gyors, szkriptelt tömeges
+// letöltés IP-nként korlátozott és Discord riasztást küld.
+const ASSET_RATE_LIMIT_PER_MIN = Math.max(1,
+  parseInt(process.env.ASSET_RATE_LIMIT_PER_MIN || '240', 10) || 240);
+const ASSET_RATE_BLOCK_MS = Math.max(1,
+  parseInt(process.env.ASSET_RATE_BLOCK_MINUTES || '5', 10) || 5) * 60 * 1000;
 
 const EGYEDI_UZENET = '>>> **SZABY RENDSZER AKTÍV!** Új látogató a rendszeren. Minden védelem éles.';
 
@@ -3027,6 +3034,15 @@ app.use((req, res, next) => {
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  // Fájlvédelem / hotlink elleni fejlécek: más oldal ne ágyazhassa be
+  // a fájlokat, és a válaszok ne kerüljenek idegen környezetbe.
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+  res.setHeader('X-Download-Options', 'noopen');
+  res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
+  res.setHeader('Origin-Agent-Cluster', '?1');
+  res.setHeader('Content-Security-Policy',
+    "frame-ancestors 'self'; base-uri 'self'; object-src 'none'");
   // Client Hints kérése a következő kérésektől (márkák, platform,
   // modell a naplóhoz; az ujjlenyomatba csak a stabil, inkognitóban
   // is azonos részek kerülnek).
@@ -3053,7 +3069,11 @@ app.use((req, res, next) => {
     'curl', 'wget', 'python', 'libwww-perl', 'httpclient', 'axios', 'httrack',
     'webcopier', 'cybergap', 'sqlmap', 'nmap', 'whatweb', 'nikto', 'paros',
     'webscrab', 'netcraft', 'mj12bot', 'ahrefs', 'semrush', 'dotbot', 'rogue',
-    'go-http-client'
+    'go-http-client', 'yt-dlp', 'youtube-dl', 'aria2', 'internet download manager',
+    'idm/', 'free download manager', 'jdownloader', 'axel', 'wget2', 'libcurl',
+    'scrapy', 'okhttp', 'postmanruntime', 'insomnia', 'httpie', 'powershell',
+    'bitsadmin', 'downloadmanager', 'downloader', 'site ripper', 'teleport pro',
+    'offline explorer', 'webzip', 'saveweb2zip', 'grabber'
   ];
   if (!ua || forbiddenAgents.some(bot => ua.includes(bot))) {
     return res.status(403).json({
@@ -4073,12 +4093,187 @@ app.post('/api/biztonsagi-naplo-v1', express.json(), asyncHandler(async (req, re
 // ==========================================
 // STATIKUS FÁJLOK + SZÁMLÁLÓ + FŐOLDAL
 // ==========================================
+
+// ==========================================
+// FÁJLVÉDELEM (hotlink / közvetlen letöltés / scraper ellen)
+// Statikus fájlok csak az oldal saját kéréseire szolgálnak ki:
+// saját referer vagy Sec-Fetch-Site: same-origin, nem dokumentum
+// navigációként. Közvetlen link, idegen oldal beágyazása és
+// referer nélküli szkriptelt letöltés tiltott. Őszinte korlát:
+// amit a böngésző megjelenít, azt a látogató elvileg le tudja
+// menteni; ez a védelem a közvetlen és tömeges letöltést zárja ki.
+// ==========================================
+const PROTECTED_ASSET_EXTENSIONS = new Set([
+  '.js', '.mjs', '.css', '.png', '.jpg', '.jpeg', '.gif', '.webp',
+  '.svg', '.bmp', '.avif', '.mp3', '.wav', '.ogg', '.m4a', '.flac',
+  '.mp4', '.webm', '.mov', '.m4v', '.woff', '.woff2', '.ttf', '.otf',
+  '.eot', '.json', '.xml', '.txt', '.pdf', '.wasm'
+]);
+const SENSITIVE_BASENAMES = new Set([
+  'package.json', 'package-lock.json', 'server.js', 'proxies.txt',
+  'banned-permanent-ips.json', 'counter-data.json', 'render.yaml',
+  'readme.md', '.env.example', '.gitignore', 'fetch-media.js'
+]);
+const SENSITIVE_EXTENSIONS = new Set([
+  '.map', '.pem', '.key', '.log', '.sql', '.bak', '.zip', '.tar',
+  '.gz', '.rar', '.7z', '.env'
+]);
+const assetRateState = new Map(); // ip -> {windowStart,count,blockedUntil,alertedAt}
+
+function isSensitivePath(cleanPath) {
+  const lower = cleanPath.toLowerCase();
+  const segments = lower.split('/').filter(Boolean);
+  const base = segments[segments.length - 1] || '';
+  if (base.startsWith('.env')) return true;
+  if (SENSITIVE_BASENAMES.has(base)) return true;
+  if (SENSITIVE_EXTENSIONS.has(path.extname(base))) return true;
+  if (segments.some(seg => ['.git', 'node_modules', 'scripts',
+    'deobfuscated'].includes(seg))) return true;
+  if (segments.some(seg => seg === '..' || seg.startsWith('.'))) return true;
+  return false;
+}
+
+function isOwnOriginHeader(value, host) {
+  if (!value || !host) return false;
+  try {
+    return new URL(String(value)).host.toLowerCase() === String(host).toLowerCase();
+  } catch {
+    return false;
+  }
+}
+
+function assetRequestAllowed(req) {
+  const host = req.get('host');
+  const fetchSite = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+  const fetchDest = String(req.headers['sec-fetch-dest'] || '').toLowerCase();
+  const fetchMode = String(req.headers['sec-fetch-mode'] || '').toLowerCase();
+  // Közvetlen megnyitás / navigáció fájlra: tiltva akkor is, ha a
+  // referer saját oldal (pl. kép új fülön megnyitása).
+  if (fetchDest === 'document' || fetchDest === 'iframe' ||
+      fetchDest === 'embed' || fetchDest === 'object' ||
+      fetchMode === 'navigate') return false;
+  if (fetchSite) {
+    // Böngésző által küldött, hamisíthatatlan jel: csak same-origin
+    // alkérés (script/style/image/font/audio/video/fetch) engedélyezett.
+    return fetchSite === 'same-origin';
+  }
+  // Régi böngésző Sec-Fetch nélkül: saját referer vagy origin kell.
+  // Referer nélküli közvetlen/szkriptelt kérés tiltva.
+  return isOwnOriginHeader(req.headers.referer || req.headers.referrer, host) ||
+    isOwnOriginHeader(req.headers.origin, host);
+}
+
+async function notifyAssetAbuse(ip, reqPath, count) {
+  const state = assetRateState.get(ip);
+  if (state && Date.now() - (state.alertedAt || 0) < 30 * 60 * 1000) return;
+  if (state) state.alertedAt = Date.now();
+  await postWebhook(ALERT_WEBHOOK, {
+    username: 'Fájlvédelem',
+    embeds: [{
+      title: 'Gyors tömeges fájlletöltés blokkolva',
+      description: `**IP:** ${ip}\n**Fájl:** ${reqPath}\n` +
+        `**Kérések:** ${count} / perc (korlát: ${ASSET_RATE_LIMIT_PER_MIN})\n` +
+        `**Blokk:** ${Math.round(ASSET_RATE_BLOCK_MS / 60000)} perc statikus fájlokra`,
+      color: 0xffa500
+    }]
+  });
+}
+
+function checkAssetRateLimit(req, res) {
+  const ip = getClientIp(req) || 'ismeretlen';
+  const now = Date.now();
+  let state = assetRateState.get(ip);
+  if (!state || now - state.windowStart >= 60 * 1000) {
+    state = { windowStart: now, count: 0, blockedUntil: 0,
+      alertedAt: state ? state.alertedAt || 0 : 0 };
+    assetRateState.set(ip, state);
+  }
+  state.count++;
+  if (state.blockedUntil > now) {
+    res.setHeader('Retry-After',
+      String(Math.ceil((state.blockedUntil - now) / 1000)));
+    res.status(429).send('429 Too Many Requests');
+    return false;
+  }
+  if (state.count > ASSET_RATE_LIMIT_PER_MIN) {
+    state.blockedUntil = now + ASSET_RATE_BLOCK_MS;
+    notifyAssetAbuse(ip, req.path, state.count).catch(e =>
+      console.error('Fájlvédelem riasztás hiba:', e.message));
+    res.setHeader('Retry-After',
+      String(Math.ceil(ASSET_RATE_BLOCK_MS / 1000)));
+    res.status(429).send('429 Too Many Requests');
+    return false;
+  }
+  if (assetRateState.size > 10000) {
+    for (const [key, value] of assetRateState) {
+      if (now - value.windowStart > 10 * 60 * 1000 &&
+          value.blockedUntil <= now) assetRateState.delete(key);
+    }
+  }
+  return true;
+}
+
+app.use((req, res, next) => {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+  let cleanPath;
+  try {
+    cleanPath = decodeURIComponent(req.path).replace(/^\/+/, '');
+  } catch {
+    return res.status(400).send('400 Bad Request');
+  }
+  const lowerPath = cleanPath.toLowerCase();
+  // Kivételek: HTML oldalak, healthz, admin, heartbeat végpont, favicon.
+  if (req.path === '/' || req.path === '/healthz' ||
+      req.path === '/admin' || req.path.startsWith('/admin/') ||
+      req.path === '/api/presence' || lowerPath === 'favicon.ico' ||
+      lowerPath.endsWith('.html')) return next();
+
+  if (isSensitivePath(cleanPath)) {
+    return res.status(403).send('403 Forbidden');
+  }
+
+  const publicDir = path.join(__dirname, 'public');
+  const ext = path.extname(lowerPath);
+  let isAsset = PROTECTED_ASSET_EXTENSIONS.has(ext);
+  if (!ext && cleanPath) {
+    // Kiterjesztés nélküli fájl vagy könyvtár a public alatt:
+    // könyvtár listázás tiltva, fájl csak védett assetként mehet.
+    const fullPath = path.join(publicDir, cleanPath);
+    try {
+      const stat = fs.statSync(fullPath);
+      if (stat.isDirectory()) {
+        if (!['szaby', 'freecheats', 'uptimer'].includes(lowerPath.replace(/\/+$/, ''))) {
+          return res.status(403).send('403 Forbidden');
+        }
+        return next();
+      }
+      if (stat.isFile()) isAsset = true;
+    } catch { /* nem létezik: a szokásos 404 útvonal */ }
+  }
+  if (!isAsset) return next();
+
+  if (!checkAssetRateLimit(req, res)) return;
+  if (!assetRequestAllowed(req)) {
+    return res.status(403).send('403 Forbidden');
+  }
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+  res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+  next();
+});
+
 app.use(express.static(path.join(__dirname, 'public'), {
   etag: true,
   maxAge: '1d',
+  dotfiles: 'deny',
   setHeaders: (res, filePath) => {
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
     if (filePath.endsWith('.html')) {
       res.setHeader('Cache-Control', 'no-cache');
+    } else {
+      // Védett fájlok ne kerüljenek megosztott gyorsítótárba.
+      res.setHeader('Cache-Control', 'private, max-age=86400');
+      res.setHeader('X-Robots-Tag', 'noindex, nofollow');
     }
     // A heartbeat a védelem része: régi, eszközazonosítót még nem küldő
     // verzió ne ragadjon a böngésző gyorsítótárában. A HTML hivatkozás
@@ -4176,6 +4371,8 @@ module.exports = {
     learnedDeviceProfiles.clear();
   },
   _clearDeviceBansForTest() { bannedDevices.clear(); learnedDeviceProfiles.clear(); },
+  _clearAssetRateForTest() { assetRateState.clear(); },
+  assetRequestAllowed, isSensitivePath,
   _clearBansForTest() {
     bannedIPs.clear(); bannedDevices.clear(); visitorSessions.clear();
     deviceInfoCache.clear(); vpnNotifiedIps.clear();

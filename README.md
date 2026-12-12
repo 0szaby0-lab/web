@@ -96,6 +96,19 @@ Express alapú weboldal szerver Discord naplózással és IP védelemmel.
 - **Saját látogatószámláló**: ha nincs külső számláló beállítva, a
   `/api/counter` belső számlálót ad (összes látogatás + mai egyedi látogató).
 - **Állapot végpont**: `GET /healthz` JSON állapot uptimer szolgáltatásoknak.
+- **Fájlvédelem**: statikus fájlok (kép, zene, videó, JS, CSS, betűtípus)
+  csak az oldal saját kéréseire töltődnek be (saját referer vagy
+  `Sec-Fetch-Site: same-origin`, nem dokumentum-navigációként). Közvetlen
+  link, idegen oldal beágyazása (hotlink), referer nélküli szkriptelt
+  letöltés és ismert letöltő programok (wget, curl, HTTrack, yt-dlp,
+  aria2, IDM stb.) tiltva vannak. Könyvtár listázás nincs, érzékeny
+  fájlok (`.env`, `package.json`, `server.js`, `proxies.txt`, source
+  map stb.) webesen nem érhetők el. Gyors tömeges fájlletöltés
+  IP-nként korlátozott (`ASSET_RATE_LIMIT_PER_MIN`, alap: 240/perc,
+  utána `ASSET_RATE_BLOCK_MINUTES`, alap: 5 perc blokk) és Discord
+  riasztást küld. Őszinte korlát: amit a böngésző megjelenít, azt a
+  látogató elvileg le tudja menteni; a védelem a közvetlen, idegen
+  beágyazott és tömeges/szkriptelt letöltést zárja ki.
 - Gyors oldalkiszolgálás: a naplózás háttérben fut, az oldal nem vár az
   ellenőrzésekre. Tömörítés és böngésző-gyorsítótár a statikus fájlokhoz.
 
@@ -150,6 +163,8 @@ A régi, előtag nélküli nevek visszafelé kompatibilisen továbbra is működ
 | `LOG_EVERY_VISIT` | Napló minden látogatásnál (alap: true) |
 | `GEO_LOG_TIMEOUT_MS` | A látogató napló legfeljebb ennyi ms-t vár a geo/VPN lekérdezésre (alap: 15000); lassú proxyknál geo adat nélkül megy ki időben |
 | `VPN_CHECK_TIMEOUT_MS` | Ismeretlen IP-nél az oldal ennyi ms-t vár a geo/VPN ellenőrzésre (alap: 8000), hogy VPN már az első látogatásnál tiltva legyen; időtúllépésnél az oldal betölt, az ellenőrzés háttérben gyorsítótárba kerül. Ismert/saját/fehérlistás IP nem vár; `0` esetén nincs várakozás |
+| `ASSET_RATE_LIMIT_PER_MIN` | Statikus fájlkérések korlátja IP-nként percenként (alap: 240); túllépéskor blokk és Discord riasztás |
+| `ASSET_RATE_BLOCK_MINUTES` | Tömeges fájlletöltés blokkjának hossza percben (alap: 5) |
 | `PROXY_MAX_MS` | Csak ennél gyorsabb, letesztelt proxyk maradnak a készletben (alap: 2000 ms), sebesség szerint rendezve |
 | `PROXY_TARGET_COUNT` | Legalább ennyi gyors proxy gyűlik össze utánpótlással (alap: 10) |
 | `PROXY_LOW_WATERMARK` | Ez alá csökkenve háttérben proxy utánpótlás indul (alap: 3) |

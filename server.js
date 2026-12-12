@@ -1405,7 +1405,10 @@ function sendBannedPage(res, page) {
 }
 
 // Ismert tiltott IP azonnal tiltott oldalt kap (saját/fehérlistás IP kivétel).
+// A heartbeat végpont kivétel: ott JSON tiltás-válasz megy, hogy a kliens
+// át tudjon irányítani a megfelelő tiltott oldalra.
 app.use((req, res, next) => {
+  if (req.path === '/api/presence') return next();
   const ip = getClientIp(req);
   if (!MY_IPS.includes(ip) && !WHITELISTED_IPS.includes(ip)) {
     if (permanentBannedIPs.has(ip)) return sendBannedPage(res, 'banned-permanent.html');
@@ -1433,6 +1436,99 @@ async function notifyVpn(ip, fullUrl, info) {
     }]
   });
 }
+
+// VPN napló IP-nként egyszer: a heartbeat párhuzamos kérései se
+// duplázzák a Discord üzenetet. A bejegyzés a gyorsítótárral együtt jár le.
+const vpnNotifiedIps = new Map(); // ip -> meddig nem naplózunk újra
+async function notifyVpnOnce(ip, fullUrl, info) {
+  const until = vpnNotifiedIps.get(ip) || 0;
+  if (Date.now() < until) {
+    console.log(`🔕 VPN napló kihagyva (már naplózva): ${ip}`);
+    return false;
+  }
+  vpnNotifiedIps.set(ip, Date.now() + IP_CACHE_MS);
+  await notifyVpn(ip, fullUrl, info);
+  return true;
+}
+
+// Heartbeat végpont: az oldal betöltése után a kliens 15 másodpercenként
+// lekérdezi. Így az is észlelhető, ha a látogató közben kapcsolja be a
+// VPN-t (IP váltás). Az ellenőrzés gyorsítótárazott (ip-api elsődleges),
+// ezért nem spammeli a Discordot és nem égeti az észlelési limitet.
+// IP váltás önmagában, VPN nélkül nem tilt.
+app.get('/api/presence', asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const ip = getClientIp(req);
+  const rawPage = typeof req.query.page === 'string' ? req.query.page : '/';
+  const page = (rawPage.startsWith('/') && !rawPage.startsWith('//'))
+    ? rawPage.slice(0, 200) : '/';
+  const fullUrl = `${req.protocol}://${req.get('host')}${page}`;
+
+  if (MY_IPS.includes(ip) || WHITELISTED_IPS.includes(ip) || isPrivateIp(ip)) {
+    return res.json({ ok: true, banned: false });
+  }
+  if (permanentBannedIPs.has(ip)) {
+    return res.status(403).json({
+      ok: false, banned: true, reason: 'permanent',
+      redirect: '/banned-permanent.html'
+    });
+  }
+  if (isIpBanned(ip)) {
+    return res.status(403).json({
+      ok: false, banned: true, reason: 'banned',
+      redirect: '/banned-ip.html'
+    });
+  }
+
+  const cached = getCachedIpInfo(ip);
+  if (cached) {
+    if (cached.vpn) {
+      // Ismert VPN IP: napló az első észleléskor már kiment.
+      return res.status(403).json({
+        ok: false, banned: true, reason: 'vpn',
+        redirect: '/banned-vpn.html'
+      });
+    }
+    return res.json({ ok: true, banned: false });
+  }
+
+  // Új IP (pl. közben bekapcsolt VPN): ellenőrzés, ésszerű időkorláttal.
+  const ipInfoPromise = getIpInfo(ip);
+  let info = null;
+  try {
+    info = await withTimeout(ipInfoPromise, VPN_CHECK_TIMEOUT_MS || 8000,
+      'Heartbeat VPN ellenőrzés');
+  } catch (e) {
+    if (e.code === 'ETIMEDOUT') {
+      // Lassú ellenőrzés: most nem tiltunk, háttérben befejeződik és
+      // gyorsítótárba kerül; VPN esetén naplóz, a következő heartbeat
+      // már tiltást kap.
+      console.warn(`⏱️ Heartbeat VPN ellenőrzés időtúllépés, ` +
+        `ellenőrzés háttérben folytatódik: ${ip}`);
+      ipInfoPromise.then(async done => {
+        if (done && done.vpn && !done.fromCache) {
+          await notifyVpnOnce(ip, fullUrl, done);
+        }
+      }).catch(err => console.error('Heartbeat háttér hiba:', err.message));
+      return res.json({ ok: true, banned: false, pending: true });
+    }
+    console.error('Heartbeat VPN ellenőrzési hiba:', e.message);
+    return res.json({ ok: true, banned: false });
+  }
+
+  if (info && info.vpn) {
+    try {
+      await notifyVpnOnce(ip, fullUrl, info);
+    } catch (e) {
+      console.error('VPN napló küldési hiba:', e.message);
+    }
+    return res.status(403).json({
+      ok: false, banned: true, reason: 'vpn',
+      redirect: '/banned-vpn.html'
+    });
+  }
+  return res.json({ ok: true, banned: false });
+}));
 
 // HTML oldalak: ismert IP-nél azonnali kiszolgálás. Ismeretlen IP-nél
 // megvárjuk a geo/VPN ellenőrzést VPN_CHECK_TIMEOUT_MS ideig, hogy VPN
@@ -1893,7 +1989,9 @@ module.exports = {
   _getProxyPoolForTest() { return [...proxyPool]; },
   _setProxyCandidateSourceForTest(fn) { proxyCandidateSourceForTest = fn || null; },
   _setProxyAutoRefillForTest(on) { proxyAutoRefillEnabled = !!on; },
-  _clearIpInfoCacheForTest() { ipInfoCache.clear(); ipInfoInFlight.clear(); },
+  _clearIpInfoCacheForTest() {
+    ipInfoCache.clear(); ipInfoInFlight.clear(); vpnNotifiedIps.clear();
+  },
   _getIpInfoCacheEntryForTest(ip) { return ipInfoCache.get(ip) || null; },
   _setProxyRefreshTimesForTest({ last = null, next = null, refillAt = null, refillReason = null } = {}) {
     lastProxyRefreshAt = last;

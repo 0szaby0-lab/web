@@ -11,11 +11,18 @@ Express alapú weboldal szerver Discord naplózással és IP védelemmel.
 - **Automatikus proxy lista**: a szerver pár óránként friss, ellenőrzött
   ingyenes proxy listát tölt le, leteszteli a jelölteket, és a leggyorsabb
   működőt használja „ragadósan". A kézi `proxies.txt` lista is megmarad.
-- **Limit miatti proxyváltás**: a geo lekérdezés (ipwhois) mindig proxyn
-  keresztül megy. Ha egy proxy eléri a napi limitet (HTTP 429 vagy limitre
+- **Geo szolgáltató lánc + limit miatti proxyváltás**: a geo lekérdezés
+  mindig proxyn keresztül megy, szolgáltató lánccal: elsődleges az
+  ipwhois.app, sikertelen válasz esetén (pl. `success:false` limit nélkül)
+  ugyanazon a proxyn az ipwho.is, majd az ip-api.com következik. Ha egy
+  proxy eléri valamelyik szolgáltató napi limitet (HTTP 429 vagy limitre
   utaló hibaüzenet), a szerver azt a proxyt 24 órára kihagyja, és ugyanazt a
   látogatói IP-t azonnal a következő proxyval kérdezi le újra — hálózati
   hiba esetén is így vált, legfeljebb 10 proxyt próbál ki egymás után.
+  A készletbe csak olyan proxy kerülhet, amelyik legalább egy geo
+  szolgáltatótól sikeres választ ad. Sikertelen geo válaszok okát
+  (HTTP státusz + üzenet) a szerver logolja. Geo nélküli napló csak akkor
+  megy ki, ha minden szolgáltató minden próbált proxyn elbukott.
   Direkt (proxy nélküli) lekérés csak akkor van, ha egyetlen proxy sem
   működik; ez az `ALLOW_DIRECT_GEO=false` beállítással teljesen kikapcsolható,
   ilyenkor a napló geo adat nélkül megy ki. A limit miatti váltást a Discord

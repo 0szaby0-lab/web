@@ -25,6 +25,10 @@ const MAIN_WEBHOOK = process.env.MAIN_WEBHOOK;
 const ALERT_WEBHOOK = process.env.ALERT_WEBHOOK;
 const REPORT_WEBHOOK = process.env.REPORT_WEBHOOK;
 const PROXY_WEBHOOK = process.env.PROXY_WEBHOOK || process.env.ALERT_WEBHOOK;
+// Külön szoba a VPN naplónak és a tiltásoknak (opcionális).
+// Ha üresek, a korábbi helyre megy minden: VPN -> ALERT, tiltás -> REPORT/ALERT.
+const VPN_WEBHOOK = process.env.VPN_WEBHOOK || ALERT_WEBHOOK;
+const BAN_WEBHOOK = process.env.BAN_WEBHOOK || REPORT_WEBHOOK || ALERT_WEBHOOK;
 const PROXYCHECK_API_KEY = process.env.PROXYCHECK_API_KEY;
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD;
 const COUNTER_API_URL = process.env.COUNTER_API_URL;
@@ -102,6 +106,36 @@ async function postWebhook(url, payload) {
   } catch (e) {
     console.error('Webhook küldési hiba:', e.message);
   }
+}
+
+// Tiltási esemény naplózása külön szobába (BAN_WEBHOOK).
+// Geo adatot csak gyorsítótárból veszünk, hogy ne égessük az API limitet.
+async function notifyBan({ ip, action = 'ban', reason, duration, geo, page, extra }) {
+  if (!ip) return;
+  const cachedGeo = geo || (typeof getCachedIpInfo === 'function'
+    ? (getCachedIpInfo(ip) || {}).geo : null);
+  const isUnban = action === 'unban';
+  const lines = [
+    `**IP-cím:** ${ip}`,
+    reason ? `**Ok:** ${reason}` : null,
+    duration ? `**Időtartam:** ${duration}` : null,
+    extra || null,
+  ].filter(Boolean);
+  if (cachedGeo && (cachedGeo.country || cachedGeo.city)) {
+    lines.push(`**Ország:** ${cachedGeo.country || 'Ismeretlen'}`);
+    lines.push(`**Város:** ${cachedGeo.city || 'Ismeretlen'}`);
+    if (cachedGeo.isp) lines.push(`**Szolgáltató:** ${cachedGeo.isp}`);
+  }
+  if (page) lines.push(`**Oldal:** ${page}`);
+  await postWebhook(BAN_WEBHOOK, {
+    username: 'Tiltás Naplózó',
+    embeds: [{
+      title: isUnban ? '✅ IP tiltás feloldva' : '⛔ IP tiltva',
+      description: lines.join('\n'),
+      color: isUnban ? 0x00c853 : 0xff0000,
+      timestamp: new Date().toISOString()
+    }]
+  });
 }
 
 // Async route hibák elkapása, hogy egy hiba ne állítsa le a szervert.
@@ -721,7 +755,7 @@ async function processVisitor(ip, fullUrl, visitor) {
 
   if (info.vpn) {
     if (!WHITELISTED_IPS.includes(ip)) {
-      await postWebhook(ALERT_WEBHOOK, {
+      await postWebhook(VPN_WEBHOOK, {
         username: 'VPN Figyelő',
         embeds: [{
           title: 'VPN/proxy vagy TOR!',
@@ -787,24 +821,32 @@ app.get('/admin', (req, res) => {
 
 app.post('/admin/ban/form', express.urlencoded({ extended: true }), (req, res) => {
   if (!adminAuth(req, res)) return;
-  banIp(normalizeIp(req.body.ip));
+  const ip = normalizeIp(req.body.ip);
+  banIp(ip);
+  notifyBan({ ip, reason: 'Admin általi tiltás', duration: '24 óra' });
   res.send('✅ IP tiltva 24 órára.');
 });
 app.post('/admin/unban/form', express.urlencoded({ extended: true }), (req, res) => {
   if (!adminAuth(req, res)) return;
-  unbanIp(normalizeIp(req.body.ip));
+  const ip = normalizeIp(req.body.ip);
+  unbanIp(ip);
+  notifyBan({ ip, action: 'unban', reason: 'Admin általi feloldás (24 órás tiltás)' });
   res.send('✅ IP feloldva.');
 });
 app.post('/admin/permanent-ban/form', express.urlencoded({ extended: true }), (req, res) => {
   if (!adminAuth(req, res)) return;
-  permanentBannedIPs.add(normalizeIp(req.body.ip));
+  const ip = normalizeIp(req.body.ip);
+  permanentBannedIPs.add(ip);
   savePermanentBans();
+  notifyBan({ ip, reason: 'Admin általi végleges tiltás', duration: 'Végleges' });
   res.send('✅ IP véglegesen tiltva.');
 });
 app.post('/admin/permanent-unban/form', express.urlencoded({ extended: true }), (req, res) => {
   if (!adminAuth(req, res)) return;
-  permanentBannedIPs.delete(normalizeIp(req.body.ip));
+  const ip = normalizeIp(req.body.ip);
+  permanentBannedIPs.delete(ip);
   savePermanentBans();
+  notifyBan({ ip, action: 'unban', reason: 'Admin általi feloldás (végleges tiltás)' });
   res.send('✅ IP véglegesen feloldva.');
 });
 
@@ -829,8 +871,10 @@ app.post('/admin/api/unban', express.json(), (req, res) => {
   if (req.body.type === 'permanent') {
     permanentBannedIPs.delete(ip);
     savePermanentBans();
+    notifyBan({ ip, action: 'unban', reason: 'Admin általi feloldás (végleges tiltás)' });
   } else {
     unbanIp(ip);
+    notifyBan({ ip, action: 'unban', reason: 'Admin általi feloldás (24 órás tiltás)' });
   }
   res.json({ ok: true });
 });
@@ -864,15 +908,25 @@ app.post('/api/biztonsagi-naplo-v1', express.json(), asyncHandler(async (req, re
   const { reason, page } = req.body || {};
 
   if (!isAllowedOrigin(req)) {
-    if (!MY_IPS.includes(ip) && !WHITELISTED_IPS.includes(ip)) banIp(ip);
-    await postWebhook(REPORT_WEBHOOK || ALERT_WEBHOOK, {
-      username: 'API Védelmi Rendszer',
-      embeds: [{
-        title: '🚨 KÜLSŐ TÁMADÁS BLOKKOLVA!',
-        description: `**Támadó IP:** ${ip}\n**Honnan:** ${req.get('origin') || req.get('referer') || 'Unknown'}\n**Akció:** 24 órás ban kiosztva.`,
-        color: 0xff0000
-      }]
-    });
+    const from = req.get('origin') || req.get('referer') || 'Unknown';
+    if (!MY_IPS.includes(ip) && !WHITELISTED_IPS.includes(ip)) {
+      banIp(ip);
+      await notifyBan({
+        ip,
+        reason: '🚨 Külső támadás blokkolva (rossz eredetű API kérés)',
+        duration: '24 óra',
+        extra: `**Honnan:** ${from}`
+      });
+    } else {
+      await postWebhook(REPORT_WEBHOOK || ALERT_WEBHOOK, {
+        username: 'API Védelmi Rendszer',
+        embeds: [{
+          title: '🚨 KÜLSŐ TÁMADÁS BLOKKOLVA!',
+          description: `**Támadó IP:** ${ip}\n**Honnan:** ${from}\n**Akció:** engedélyezett IP, tiltás nem történt.`,
+          color: 0xff0000
+        }]
+      });
+    }
     return res.status(403).json({ error: 'ACCESS_DENIED', message: 'Támadási kísérlet észlelve!' });
   }
 
@@ -892,13 +946,13 @@ app.post('/api/biztonsagi-naplo-v1', express.json(), asyncHandler(async (req, re
     if (!MY_IPS.includes(ip) && !WHITELISTED_IPS.includes(ip)) {
       permanentBannedIPs.add(ip);
       savePermanentBans();
-      await postWebhook(REPORT_WEBHOOK, {
-        username: 'Spam / Manipuláció Észlelő',
-        embeds: [{
-          title: '⚠️ MANIPULÁLT ÜZENET - AZONNALI ÖRÖK BAN! ⛔',
-          description: `**Valaki hamis adatot küldött az API-nak!**\n\n**IP-cím:** ${ip}\n**Küldött üzenet:** "${reason}"\n**BÜNTETÉS:** Végleges kitiltás aktiválva.\n` + formatGeoData(info.geo, page),
-          color: 0xff0000
-        }]
+      await notifyBan({
+        ip,
+        reason: '⚠️ Manipulált üzenet az API-nak',
+        duration: 'Végleges (örök ban)',
+        geo: info.geo,
+        page,
+        extra: `**Küldött üzenet:** "${reason}"`
       });
     }
     return res.status(403).json({ error: 'PERMANENTLY_BANNED', message: 'Manipulált kérés észlelve. Véglegesen ki lettél tiltva.' });
@@ -907,16 +961,26 @@ app.post('/api/biztonsagi-naplo-v1', express.json(), asyncHandler(async (req, re
   if (MY_IPS.includes(ip)) return res.json({ ok: true });
 
   const count = recordBadAttempt(ip);
-  await postWebhook(ALERT_WEBHOOK, {
-    username: 'Kombináció figyelő',
-    embeds: [{
-      title: count >= MAX_BAD_ATTEMPTS ? 'IP TILTVA (Sok próbálkozás)' : `Rossz kombináció (${count}/${MAX_BAD_ATTEMPTS})`,
-      description: `**IP:** ${ip}\n**Ok:** ${reason || 'Ismeretlen'}\n` + formatGeoData(info.geo, page),
-      color: count >= MAX_BAD_ATTEMPTS ? 0xff0000 : 0xffa500
-    }]
-  });
-
-  if (count >= MAX_BAD_ATTEMPTS && !WHITELISTED_IPS.includes(ip)) banIp(ip);
+  if (count >= MAX_BAD_ATTEMPTS && !WHITELISTED_IPS.includes(ip)) {
+    banIp(ip);
+    await notifyBan({
+      ip,
+      reason: `Sok rossz kombináció (${count}/${MAX_BAD_ATTEMPTS}) — utolsó: ${reason || 'Ismeretlen'}`,
+      duration: '24 óra',
+      geo: info.geo,
+      page
+    });
+  } else {
+    // Még nem tiltás: figyelmeztetés marad a riasztások szobában.
+    await postWebhook(ALERT_WEBHOOK, {
+      username: 'Kombináció figyelő',
+      embeds: [{
+        title: `Rossz kombináció (${count}/${MAX_BAD_ATTEMPTS})`,
+        description: `**IP:** ${ip}\n**Ok:** ${reason || 'Ismeretlen'}\n` + formatGeoData(info.geo, page),
+        color: 0xffa500
+      }]
+    });
+  }
   res.json({ ok: true });
 }));
 

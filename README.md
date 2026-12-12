@@ -23,6 +23,10 @@ Express alapú weboldal szerver Discord naplózással és IP védelemmel.
 - **VPN/proxy ellenőrzés**: proxycheck.io alapján; ismert VPN-es IP tiltott
   oldalt kap. Az eredmény IP-nként 24 órára gyorsítótárazódik, így a napi
   limitet nehéz elérni.
+- **Külön Discord szobák**: a VPN napló (`VPN_WEBHOOK`) és minden tiltási
+  esemény (`BAN_WEBHOOK`: rossz kombináció, külső támadás, manipulált
+  üzenet, admin tiltás/feloldás) külön szobába küldhető; üresen hagyva a
+  korábbi webhookokra esik vissza, duplázás nélkül.
 - **IP tiltás**: 24 órás és végleges tiltás admin felületről (`/admin`),
   jelszóval védve, próbálkozás-korlátozással. Az admin oldalon látszanak a
   tiltott IP-k és az utolsó látogatók is.
@@ -68,9 +72,11 @@ Node.js 18 vagy újabb kell.
 | Változó | Mire való |
 | --- | --- |
 | `MAIN_WEBHOOK` | Discord webhook, látogató napló |
-| `ALERT_WEBHOOK` | Discord webhook, VPN/F12 riasztások |
+| `ALERT_WEBHOOK` | Discord webhook, F12/rossz kombináció figyelmeztetések |
 | `REPORT_WEBHOOK` | Discord webhook, támadások naplója |
 | `PROXY_WEBHOOK` | Proxy állapot üzenetek (üresen az ALERT-re megy) |
+| `VPN_WEBHOOK` | VPN/proxy/TOR napló külön szobába (üresen az ALERT-re megy) |
+| `BAN_WEBHOOK` | Tiltások és feloldások naplója külön szobába (üresen a REPORT-ra, különben az ALERT-re megy) |
 | `PROXYCHECK_API_KEY` | proxycheck.io kulcs (nélküle 100, ingyenes kulccsal 1000 ellenőrzés/nap) |
 | `ADMIN_PASSWORD` | Admin jelszó; ha nincs beállítva, az admin le van tiltva |
 | `COUNTER_API_URL` | Külső számláló címe; üresen saját számláló fut |

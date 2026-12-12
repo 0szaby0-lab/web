@@ -40,9 +40,11 @@ Express alapú weboldal szerver Discord naplózással és IP védelemmel.
   ip-api.com proxy/hosting/mobile mezőiből jön. Amely mezőre nincs adat,
   az nem szerepel a naplóban „Ismeretlen” felirattal; valuta árfolyam csak
   akkor jelenik meg, ha a szolgáltató megadta.
-- **VPN/proxy ellenőrzés**: proxycheck.io alapján; ismert VPN-es IP tiltott
-  oldalt kap. Az eredmény IP-nként 24 órára gyorsítótárazódik, így a napi
-  limitet nehéz elérni.
+- **VPN/proxy ellenőrzés**: elsődlegesen ingyenes ip-api.com proxy mezőjével
+  (45 kérés/perc, kulcs nélkül), proxycheck.io tartalékkal hiba/limit esetén;
+  ismert VPN-es IP tiltott oldalt kap, a VPN napló jelzi, melyik
+  szolgáltató észlelte. Ha a geo ip-api.com-tól jön, nincs dupla lekérdezés.
+  Az eredmény IP-nként 24 órára gyorsítótárazódik.
 - **Külön Discord szobák**: a VPN napló (`B_VPN_WEBHOOK`) és minden tiltási
   esemény (`C_BAN_WEBHOOK`: rossz kombináció, külső támadás, manipulált
   üzenet, admin tiltás/feloldás) külön szobába küldhető; üresen hagyva a
@@ -103,7 +105,7 @@ A régi, előtag nélküli nevek visszafelé kompatibilisen továbbra is működ
 | `F_PROXY_WEBHOOK` | Proxy állapot üzenetek (üresen a D_ALERT-re megy) |
 | `G_ADMIN_PASSWORD` | Admin jelszó; ha nincs beállítva, az admin le van tiltva |
 | `H_MY_IP` | Saját IP-k vesszővel: nincs napló, nincs tiltás |
-| `I_PROXYCHECK_API_KEY` | proxycheck.io kulcs (nélküle 100, ingyenes kulccsal 1000 ellenőrzés/nap) |
+| `I_PROXYCHECK_API_KEY` | Opcionális proxycheck.io tartalék kulcs a VPN észleléshez (elsődleges az ingyenes ip-api.com; tartalék kulcs nélkül 100, ingyenes kulccsal 1000 ellenőrzés/nap) |
 | `COUNTER_API_URL` | Külső számláló címe; üresen saját számláló fut |
 | `ALLOWED_VPN_IPS` | VPN-ről is beengedett IP-k vesszővel |
 | `IP_CACHE_HOURS` | Geo/VPN gyorsítótár órában (alap: 24) |

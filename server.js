@@ -89,7 +89,7 @@ function checkEnv() {
   if (!MAIN_WEBHOOK) missing.push('A_MAIN_WEBHOOK (látogató naplózás kikapcsolva)');
   if (!ALERT_WEBHOOK) missing.push('D_ALERT_WEBHOOK (riasztások kikapcsolva)');
   if (!REPORT_WEBHOOK) missing.push('E_REPORT_WEBHOOK (támadás napló a D_ALERT_WEBHOOK-ra megy)');
-  if (!PROXYCHECK_API_KEY) missing.push('I_PROXYCHECK_API_KEY (VPN ellenőrzés 100/nap limittel megy)');
+  if (!PROXYCHECK_API_KEY) missing.push('I_PROXYCHECK_API_KEY (opcionális tartalék; VPN észlelés elsődlegesen ingyenes ip-api.com-mal megy, proxycheck tartalék kulcs nélkül 100/nap)');
   if (!ADMIN_PASSWORD) missing.push('G_ADMIN_PASSWORD (admin felület LETILTVA)');
   if (missing.length) {
     console.warn('⚠️ Hiányzó környezeti változók:\n  - ' + missing.join('\n  - '));
@@ -517,6 +517,10 @@ function normalizeIpApi(data, ip) {
     timezone: data.timezone,
     timezone_name: data.timezone,
     currency_code: data.currency,
+    // VPN észleléshez: az ip-api ingyenes proxy mezője (proxy/VPN/Tor).
+    proxy: typeof data.proxy === 'boolean' ? data.proxy : undefined,
+    hosting: typeof data.hosting === 'boolean' ? data.hosting : undefined,
+    mobile: typeof data.mobile === 'boolean' ? data.mobile : undefined,
     type: data.mobile ? 'Mobil'
       : data.hosting ? 'Hosting / adatközpont'
       : data.proxy ? 'Proxy / VPN'
@@ -1103,16 +1107,90 @@ async function fetchGeo(ip, httpGet = axios.get) {
   return { ip, success: false };
 }
 
-async function fetchVpn(ip) {
+// VPN észlelés elsődlegesen INGYENES ip-api.com proxy mezőjével
+// (45 kérés/perc, kulcs nélkül — gyakorlatilag korlátlan a forgalmunkhoz),
+// proxycheck.io csak tartalék hiba/limit esetén.
+// Ha a geo válasz ip-api.com-tól jött, annak proxy mezőjét használjuk,
+// nem kérdezünk duplán. Egyébként külön ip-api lekérdezés megy proxyval.
+async function fetchVpnProxycheck(ip, httpGet = axios.get) {
   try {
     const key = PROXYCHECK_API_KEY ? `key=${PROXYCHECK_API_KEY}&` : '';
-    const res = await axios.get(
-      `https://proxycheck.io/v2/${ip}?${key}vpn=1&asn=1&node=1`, { timeout: 5000 });
-    if (res.data && res.data[ip]) {
-      return res.data[ip].proxy === 'yes' || res.data[ip].type === 'VPN';
+    const res = await withTimeout(
+      Promise.resolve(httpGet(
+        `https://proxycheck.io/v2/${ip}?${key}vpn=1&asn=1&node=1`,
+        { timeout: 5000, validateStatus: () => true })),
+      5000, 'proxycheck.io lekérdezés');
+    const entry = res.data && res.data[ip];
+    if (entry && (entry.proxy === 'yes' || entry.proxy === 'no' || entry.type)) {
+      return {
+        vpn: entry.proxy === 'yes' || entry.type === 'VPN',
+        provider: 'proxycheck.io'
+      };
     }
-  } catch { /* hiba esetén nem tiltunk */ }
-  return false;
+    console.log(`⚠️ Sikertelen VPN válasz (proxycheck.io, IP: ${ip}): ` +
+      geoFailureReason(res.status, res.data));
+  } catch (err) {
+    console.log(`⚠️ VPN lekérdezési hiba (proxycheck.io, IP: ${ip}): ${err.message}`);
+  }
+  return null;
+}
+
+async function fetchVpnIpApi(ip, httpGet = axios.get) {
+  const url = 'http://ip-api.com/json/' + ip +
+    '?fields=status,message,proxy,hosting,mobile,query';
+  for (const proxyStr of usableProxies()) {
+    const baseConfig = getProxyConfig(proxyStr);
+    if (!baseConfig) continue;
+    const config = {
+      ...baseConfig,
+      timeout: GEO_PROXY_ATTEMPT_TIMEOUT_MS,
+      validateStatus: () => true
+    };
+    let res;
+    try {
+      res = await withTimeout(
+        Promise.resolve(httpGet(url, config)),
+        GEO_PROXY_ATTEMPT_TIMEOUT_MS, 'ip-api VPN lekérdezés');
+    } catch (err) {
+      if (err.response && isProviderLimitResponse(err.response.status, err.response.data)) {
+        markProxyExhausted(proxyStr);
+        removeProxyFromPool(proxyStr, 'ip-api.com limit');
+        continue;
+      }
+      console.log(`⚠️ VPN lekérdezési hiba (ip-api.com, IP: ${ip}, ` +
+        `proxy: ${proxyStr}): ${err.message}`);
+      failedProxies.set(proxyStr, Date.now() + FAILED_PROXY_MS);
+      removeProxyFromPool(proxyStr, 'hálózati hiba/timeout');
+      continue;
+    }
+    if (isProviderLimitResponse(res.status, res.data)) {
+      console.log(`⛔ Proxy elérte az ip-api.com limitet ` +
+        `(${geoFailureReason(res.status, res.data)}), váltás másik proxyra: ${proxyStr}`);
+      markProxyExhausted(proxyStr);
+      removeProxyFromPool(proxyStr, 'ip-api.com limit');
+      continue;
+    }
+    if (res.data && res.data.status === 'success' &&
+        typeof res.data.proxy === 'boolean') {
+      return { vpn: res.data.proxy, provider: 'ip-api.com' };
+    }
+    console.log(`⚠️ Sikertelen VPN válasz (ip-api.com, IP: ${ip}, ` +
+      `proxy: ${proxyStr}): ${geoFailureReason(res.status, res.data)}`);
+  }
+  return null;
+}
+
+async function fetchVpn(ip, geo, httpGet = axios.get) {
+  // Geo ip-api.com-tól jött proxy mezővel: nincs dupla lekérdezés.
+  if (geo && geo.provider === 'ip-api.com' && typeof geo.proxy === 'boolean') {
+    return { vpn: geo.proxy, provider: 'ip-api.com' };
+  }
+  const ipApi = await fetchVpnIpApi(ip, httpGet);
+  if (ipApi) return ipApi;
+  const proxycheck = await fetchVpnProxycheck(ip, httpGet);
+  if (proxycheck) return proxycheck;
+  // Mindkettő elbukott: nem tiltunk tévesen.
+  return { vpn: false, provider: null };
 }
 
 // Teszteléshez injektálható (mock), élesben a valódi lekérdezések futnak.
@@ -1135,13 +1213,18 @@ async function getIpInfo(ip, httpGet) {
   if (ipInfoInFlight.has(ip)) return ipInfoInFlight.get(ip);
   const promise = (async () => {
     try {
-      const [rawGeo, vpn] = await Promise.all([fetchGeo(ip, httpGet), vpnFetcher(ip)]);
+      const rawGeo = await fetchGeo(ip, httpGet);
       const geo = { ...(rawGeo || {}), ip: (rawGeo && rawGeo.ip) || ip };
+      // VPN észlelés a geo után, hogy ip-api geo esetén ne kérdezzünk duplán.
+      const vpnResult = await vpnFetcher(ip, geo, httpGet);
+      const vpn = typeof vpnResult === 'boolean' ? vpnResult : !!(vpnResult && vpnResult.vpn);
+      const vpnProvider = (vpnResult && typeof vpnResult === 'object')
+        ? vpnResult.provider || null : null;
       // Csak sikeres geo cache-elődik hosszú ideig. Sikertelen geo csak
       // pár percig, különben egy átmeneti proxy-hiba miatt 24 óráig
       // „Ismeretlen” mezőkkel menne ki minden napló ugyanarról az IP-ről.
       const ttl = isSuccessfulGeo(geo) ? IP_CACHE_MS : GEO_FAIL_CACHE_MS;
-      const entry = { geo, vpn, expires: Date.now() + ttl };
+      const entry = { geo, vpn, vpnProvider, expires: Date.now() + ttl };
       ipInfoCache.set(ip, entry);
       return { ...entry, fromCache: false };
     } finally {
@@ -1414,7 +1497,9 @@ async function processVisitor(ip, fullUrl, visitor) {
         username: 'VPN Figyelő',
         embeds: [{
           title: 'VPN/proxy vagy TOR!',
-          description: `**Oldal:** ${fullUrl}\n` + formatGeoData(info.geo, null, ip),
+          description: `**Oldal:** ${fullUrl}\n` +
+            (info.vpnProvider ? `**Észlelte:** ${info.vpnProvider}\n` : '') +
+            formatGeoData(info.geo, null, ip),
           color: 0xff0000
         }]
       });
@@ -1713,7 +1798,7 @@ module.exports = {
   // Teszteléshez (mockolt HTTP-vel, hálózat nélkül):
   fetchGeo, isGeoLimitResponse, isProviderLimitResponse, geoFailureReason,
   GEO_PROVIDERS, testProxy, isProxyExhausted, selectFastProxies,
-  refreshProxyPool, getIpInfo, formatGeoData, enrichGeoData,
+  refreshProxyPool, getIpInfo, formatGeoData, enrichGeoData, fetchVpn,
   countryFlagEmoji, timezoneOffsetMinutes, ensureProxyRefill,
   PROXY_REFRESH_MS, getNextProxyRefreshAt, proxyStatusInfoLines, logProxyStatus,
   _setVpnFetcherForTest(fn) { vpnFetcher = fn || fetchVpn; },

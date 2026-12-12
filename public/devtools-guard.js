@@ -38,6 +38,8 @@
   var debuggerTimeoutCount = 0;
   var debuggerConfirmPending = false;
   var debuggerWakePending = false;
+  var debuggerCheckStartedAt = 0;
+  var debuggerHiddenDuringCheck = false;
   var hiddenSince = 0;
 
   function nowMs() {
@@ -561,6 +563,8 @@
     lastDebuggerAt = at;
     debuggerWakePending = false;
     debuggerWorkerPending = true;
+    debuggerCheckStartedAt = at;
+    debuggerHiddenDuringCheck = !!document.hidden;
     var checkId = ++debuggerWorkerSeq;
     try {
       activeWorker.postMessage({ type: 'check', id: checkId });
@@ -578,10 +582,22 @@
       if (stopped || !debuggerWorkerPending ||
           checkId !== debuggerWorkerSeq) return;
       debuggerWorkerPending = false;
-      debuggerTimeoutCount++;
+      var timeoutElapsed = Date.now() - debuggerCheckStartedAt;
       try { activeWorker.terminate(); } catch (e) {}
       if (debuggerWorker === activeWorker) debuggerWorker = null;
       debuggerWorkerReady = false;
+      // Ha maga az időzítő is sokkal később futott le, vagy az oldal az
+      // ellenőrzés közben háttérbe került, a böngésző lefagyása/lassítása
+      // is okozhatta a worker válaszának elmaradását. Ez nem bizonyíték,
+      // ezért nem számoljuk próbálkozásnak.
+      if (timeoutElapsed > 1750 || document.hidden ||
+          debuggerHiddenDuringCheck) {
+        debuggerTimeoutCount = 0;
+        debuggerConfirmPending = false;
+        ensureDebuggerWorker();
+        return;
+      }
+      debuggerTimeoutCount++;
       if (debuggerTimeoutCount >= 2) {
         recordSignal('worker-debugger-pause', 'debugger', 100);
         evaluate();
@@ -647,6 +663,7 @@
     document.addEventListener('visibilitychange', function () {
       if (document.hidden) {
         hiddenSince = Date.now();
+        if (debuggerWorkerPending) debuggerHiddenDuringCheck = true;
       } else {
         hiddenSince = 0;
         wakeSoon();

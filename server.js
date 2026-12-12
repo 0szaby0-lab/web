@@ -387,12 +387,58 @@ function formatDeviceData(ip, userAgent) {
   return lines.length ? lines.join('\n') + '\n' : '';
 }
 
+// Geo adatok jelölt blokkban, hogy egyértelmű legyen, melyik IP-hez
+// tartoznak. Jelöletlen Ország/Város sor a VPN és tiltás naplóban nem
+// szerepelhet, mert félreérthető, melyik IP adatairól van szó; a VPN IP
+// geo adatait egyáltalán nem írjuk ki, csak az eredeti IP-ét.
+function geoBlockLines(title, geo, ip) {
+  const g = (geo && typeof enrichGeoData === 'function')
+    ? enrichGeoData(geo) : (geo || {});
+  const lines = [`**${title}:**`];
+  if (ip) lines.push(`**IP-cím:** ${ip}`);
+  if (g.country || g.city) {
+    const flag = g.country_flag ? ` ${g.country_flag}` : '';
+    lines.push(`**Ország:** ${g.country || 'Ismeretlen'}${flag}`);
+    if (g.region) lines.push(`**Régió:** ${g.region}`);
+    lines.push(`**Város:** ${g.city || 'Ismeretlen'}`);
+    const isp = g.isp || g.org;
+    if (isp) lines.push(`**Szolgáltató:** ${isp}`);
+    if (g.provider) lines.push(`**Geo szolgáltató:** ${g.provider}`);
+  } else {
+    lines.push('Ismeretlen (geo lekérdezés nem sikerült)');
+  }
+  return lines;
+}
+
+// Egy IP geo adata: ismert/gyorsítótárazott érték, különben lekérdezés a
+// geo lánccal (proxyval, szolgáltató tartalékkal), időkorláttal, hogy a
+// napló ne akadjon el lassú proxykon.
+async function resolveGeoForLog(ip, knownGeo) {
+  if (knownGeo && (knownGeo.country || knownGeo.city)) return knownGeo;
+  if (!ip || isPrivateIp(ip)) return knownGeo || null;
+  const cached = typeof getCachedIpInfo === 'function'
+    ? getCachedIpInfo(ip) : null;
+  if (cached && cached.geo && (cached.geo.country || cached.geo.city)) {
+    return cached.geo;
+  }
+  try {
+    const info = await withTimeout(getIpInfo(ip), GEO_LOG_TIMEOUT_MS,
+      'Geo lekérdezés naplóhoz');
+    return (info && info.geo) || knownGeo || null;
+  } catch (e) {
+    console.warn(`⚠️ Geo lekérdezés naplóhoz sikertelen (${ip}): ${e.message}`);
+    return knownGeo || (cached && cached.geo) || null;
+  }
+}
+
 // Tiltási esemény naplózása külön szobába (C_BAN_WEBHOOK).
-// Geo adatot csak gyorsítótárból veszünk, hogy ne égessük az API limitet.
-async function notifyBan({ ip, action = 'ban', reason, duration, geo, page, extra, userAgent }) {
+// Sima tiltásnál a geo adatot csak gyorsítótárból vesszük, hogy ne
+// égessük az API limitet. Közben bekapcsolt VPN esetén (originalIp +
+// vpnIp) csak az eredeti IP geo adata szerepel jelölt blokkban, szükség
+// esetén a geo lánccal lekérdezve; a VPN IP geo adata nem szerepel.
+async function notifyBan({ ip, action = 'ban', reason, duration, geo, page, extra, userAgent,
+  originalIp, vpnIp, originalGeo, vpnGeo }) {
   if (!ip) return;
-  const cachedGeo = geo || (typeof getCachedIpInfo === 'function'
-    ? (getCachedIpInfo(ip) || {}).geo : null);
   const isUnban = action === 'unban';
   const lines = [
     `**IP-cím:** ${ip}`,
@@ -400,10 +446,21 @@ async function notifyBan({ ip, action = 'ban', reason, duration, geo, page, extr
     duration ? `**Időtartam:** ${duration}` : null,
     extra || null,
   ].filter(Boolean);
-  if (cachedGeo && (cachedGeo.country || cachedGeo.city)) {
-    lines.push(`**Ország:** ${cachedGeo.country || 'Ismeretlen'}`);
-    lines.push(`**Város:** ${cachedGeo.city || 'Ismeretlen'}`);
-    if (cachedGeo.isp) lines.push(`**Szolgáltató:** ${cachedGeo.isp}`);
+  if (originalIp && vpnIp && originalIp !== vpnIp) {
+    // Csak az EREDETI IP országa/városa/szolgáltatója szerepel, egyértelmű
+    // jelöléssel. A VPN IP geo adatait egyáltalán nem írjuk ki, csak a
+    // címét „csak blokkolva” jelöléssel (extra sorban).
+    const resolvedOriginalGeo = await resolveGeoForLog(originalIp, originalGeo);
+    lines.push(...geoBlockLines('Eredeti IP adatai', resolvedOriginalGeo, originalIp));
+  } else if (vpnIp && !originalIp) {
+    // Tartalék: eredeti IP nem ismert. A VPN IP geo adatait ilyenkor sem
+    // írjuk ki, hogy ne tűnjön úgy, mintha az ő országa/városa lenne tiltva.
+  } else {
+    const cachedGeo = geo || (typeof getCachedIpInfo === 'function'
+      ? (getCachedIpInfo(ip) || {}).geo : null);
+    if (cachedGeo && (cachedGeo.country || cachedGeo.city)) {
+      lines.push(...geoBlockLines('IP adatai', cachedGeo, ip));
+    }
   }
   if (page) lines.push(`**Oldal:** ${page}`);
   const deviceText = formatDeviceData(ip, userAgent).trimEnd();
@@ -1406,6 +1463,7 @@ async function fetchVpn(ip, geo, httpGet = axios.get) {
 
 // Teszteléshez injektálható (mock), élesben a valódi lekérdezések futnak.
 let vpnFetcher = fetchVpn;
+let geoFetcher = fetchGeo;
 let proxyTester = testProxy;
 
 const ipInfoCache = new Map(); // ip -> { geo, vpn, expires }
@@ -1424,7 +1482,7 @@ async function getIpInfo(ip, httpGet) {
   if (ipInfoInFlight.has(ip)) return ipInfoInFlight.get(ip);
   const promise = (async () => {
     try {
-      const rawGeo = await fetchGeo(ip, httpGet);
+      const rawGeo = await geoFetcher(ip, httpGet);
       const geo = { ...(rawGeo || {}), ip: (rawGeo && rawGeo.ip) || ip };
       // VPN észlelés a geo után, hogy ip-api geo esetén ne kérdezzünk duplán.
       const vpnResult = await vpnFetcher(ip, geo, httpGet);
@@ -1820,6 +1878,21 @@ async function notifyVpn(ip, fullUrl, info, options = {}) {
   // Heartbeat észlelés: a látogató az oldal betöltése közben kapcsolta
   // be a VPN-t, ezt a napló címe és leírása is egyértelműen jelezze.
   const duringUse = options.duringUse === true;
+  // Geo adat csak az EREDETI IP-ről, jelölt blokkban: a VPN IP
+  // országát/városát/szolgáltatóját egyáltalán nem írjuk ki, hogy ne
+  // tűnjön úgy, mintha azt tiltottuk volna. Az eredeti IP geo-ját
+  // gyorsítótárból vagy a geo lánccal kérdezzük le, ha még nem ismert.
+  let geoText;
+  if (options.originalIp && options.vpnIp && options.originalIp !== options.vpnIp) {
+    // Csak az EREDETI IP országa/városa/szolgáltatója szerepel, egyértelmű
+    // jelöléssel. A VPN IP geo adatait egyáltalán nem írjuk ki, csak a
+    // címét „csak blokkolva” jelöléssel.
+    const originalGeo = await resolveGeoForLog(options.originalIp, options.originalGeo);
+    geoText = geoBlockLines('Eredeti IP adatai', originalGeo, options.originalIp).join('\n') + '\n';
+  } else {
+    // Eredeti IP nem ismert: a VPN IP geo adatait nem írjuk ki.
+    geoText = '';
+  }
   await postWebhook(VPN_WEBHOOK, {
     username: 'VPN Figyelő',
     embeds: [{
@@ -1844,7 +1917,7 @@ async function notifyVpn(ip, fullUrl, info, options = {}) {
           ? `**Tiltás:** ${options.banDuration}\n`
           : '') +
         (info.vpnProvider ? `**Észlelte:** ${info.vpnProvider}\n` : '') +
-        formatGeoData(info.geo, null, ip) +
+        geoText +
         formatDeviceData(ip, options.userAgent),
       color: 0xff0000
     }]
@@ -1908,7 +1981,11 @@ async function applyHeartbeatVpnBan(ip, fullUrl, info, userAgent, originalIp = n
       ip: banTarget,
       reason: 'VPN bekapcsolása az oldal használata közben',
       duration: '48 óra',
-      geo: info.geo,
+      // info.geo a VPN IP geo adata; az eredeti IP geo-ját a napló
+      // gyorsítótárból vagy a geo lánccal kérdezi le, külön blokkban.
+      originalIp: distinctOriginal ? original : null,
+      vpnIp: ip,
+      vpnGeo: info.geo,
       page: fullUrl,
       extra: (distinctOriginal
         ? `**Tiltott IP (eredeti):** ${original}\n` +
@@ -2538,9 +2615,11 @@ module.exports = {
   refreshProxyPool, getIpInfo, formatGeoData, enrichGeoData, fetchVpn,
   countryFlagEmoji, timezoneOffsetMinutes, ensureProxyRefill,
   parseUserAgent, formatDeviceData, sanitizeClientDevice, rememberDeviceInfo,
+  geoBlockLines, resolveGeoForLog, notifyBan, notifyVpn,
   banIp, unbanIp, getBanInfo, formatRemainingBanTime, BAN_DURATION_MS, VPN_HEARTBEAT_BAN_MS,
   PROXY_REFRESH_MS, VPN_CHECK_TIMEOUT_MS, getNextProxyRefreshAt, proxyStatusInfoLines, logProxyStatus,
   _setVpnFetcherForTest(fn) { vpnFetcher = fn || fetchVpn; },
+  _setGeoFetcherForTest(fn) { geoFetcher = fn || fetchGeo; },
   _setProxyTesterForTest(fn) { proxyTester = fn || testProxy; },
   _setProxyStateForTest(pool, master) {
     proxyPool = [...pool];

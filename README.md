@@ -177,10 +177,16 @@ A tiltás az eszközre is vonatkozik, hogy ugyanarról az eszközről másik
 internettel/IP-ről se lehessen belépni, amíg a tiltás tart:
 
 1. **Tartós eszköz azonosító** cookie-ban és localStorage-ban (a
-   heartbeat kliens generálja, minden kérésben küldi; a szerver csak a
-   hash-ét tárolja). IP tiltáskor (48 órás közben-VPN tiltás és egyéb
-   IP tiltások) az eszköz azonosító is tiltás alá kerül ugyanarra az
-   időtartamra, végleges tiltásnál véglegesen.
+   szerver már HTML betöltéskor eszköz cookie-t ad, a heartbeat kliens
+   localStorage azonosítója pedig elsődleges, ha eltér a cookie-tól; a
+   szerver csak a hash-ét tárolja). A session szerver oldalon tárolja az
+   eszköz azonosítót/ujjlenyomatot és a tiltási állapotot is. IP
+   tiltáskor (48 órás közben-VPN tiltás és egyéb IP tiltások) az eszköz
+   azonosító is tiltás alá kerül ugyanarra az időtartamra, végleges
+   tiltásnál véglegesen. Ha az eszköz adat csak a tiltás után érkezik
+   meg ugyanazzal a sessionnel, utólag hozzákötődik a tiltáshoz.
+   Tiltott session eredeti IP-jét internetváltás/frissítés nem írja
+   felül, ezért másik IP-ről is blokkolva marad.
 2. **Eszköz ujjlenyomat**: a kliens minden elérhető jelből
    komponensenként hash-t küld (canvas, WebGL renderer/vendor,
    paraméterek és shader precízió, audio, betűtípusok, speech
@@ -211,11 +217,14 @@ internettel/IP-ről se lehessen belépni, amíg a tiltás tart:
    azonos modellű másik eszköz nem blokkolódik tévesen. A
    változékony jelek (akku, hálózat, tároló, média eszközök száma)
    súly nélküliek, nem rontják az egyezést.
-3. Másik IP-ről érkező tiltott eszköz tiltott oldalt kap hátralévő
-   idővel és okkal, a tiltás naplóba pedig „Tiltott eszköz próbált
-   belépni másik IP-ről” üzenet megy, eszköz+IP páronként egyszer.
+3. Másik IP-ről érkező tiltott eszköz/session tiltott oldalt kap
+   hátralévő idővel és okkal, a tiltás naplóba pedig „Tiltott eszköz
+   próbált belépni másik IP-ről” üzenet megy, eszköz+IP páronként
+   egyszer. A `heartbeat.js` verzióparaméterrel és `no-cache`
+   fejléccel megy ki, hogy régi, eszközadatot még nem küldő verzió ne
+   ragadjon a böngésző gyorsítótárában.
 4. Az admin felületen látszanak a tiltott eszközök és feloldhatók;
-   az IP feloldása az eszköz tiltást is oldja és fordítva.
+   az IP feloldása az eszköz- és sessiontiltást is oldja, és fordítva.
 5. Saját/fehérlistás IP eszköze nem kerül eszköz tiltás alá, és
    saját/fehérlistás IP-ről nem blokkol az eszköz tiltás.
 

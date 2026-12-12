@@ -320,7 +320,11 @@ function rememberDeviceInfo(ip, userAgent, clientDevice, deviceIdentity) {
     userAgent: userAgent ? String(userAgent).slice(0, 500) : prev.userAgent,
     client: client ? { ...(prev.client || {}), ...client } : prev.client,
     deviceIdHash: identity.deviceIdHash || prev.deviceIdHash || null,
-    fingerprint: identity.fingerprint || prev.fingerprint || null,
+    // Részleges ujjlenyomat (pl. csak szerver oldali jel HTML betöltéskor)
+    // ne írja felül a heartbeat által küldött teljesebb ujjlenyomatot.
+    fingerprint: identity.fingerprint
+      ? { ...(prev.fingerprint || {}), ...identity.fingerprint }
+      : prev.fingerprint || null,
     expires: Date.now() + IP_CACHE_MS
   });
 }
@@ -1532,11 +1536,19 @@ function isIpBanned(ip) {
   return getBanInfo(ip) !== null;
 }
 function banIp(ip, durationMs = BAN_DURATION_MS, reason = '') {
-  bannedIPs.set(ip, { until: Date.now() + durationMs, reason, durationMs });
+  const until = Date.now() + durationMs;
+  bannedIPs.set(ip, { until, reason, durationMs });
   // Eszköz szintű tiltás ugyanarra az időtartamra, ha az IP-hez ismert
   // eszköz tartozik (tartós azonosító és/vagy ujjlenyomat).
   if (typeof banDeviceForIp === 'function') {
-    banDeviceForIp(ip, Date.now() + durationMs, reason);
+    banDeviceForIp(ip, until, reason);
+  }
+  // A session is tiltott állapotba kerül. Így akkor is blokkolva marad
+  // IP-váltás/frissítés után, ha az eszköz azonosító vagy ujjlenyomat
+  // csak a tiltás után érkezik meg: a későbbi heartbeat utólag köti
+  // hozzá az eszköz adatokat ehhez a tiltáshoz.
+  if (typeof bindSessionsForIpBan === 'function') {
+    bindSessionsForIpBan(ip, until, reason, false);
   }
 }
 function formatRemainingBanTime(until) {
@@ -1553,6 +1565,9 @@ function unbanIp(ip) {
   // IP feloldás az eszköz tiltást is oldja (és fordítva, lásd
   // unbanDevice), különben másik IP-ről továbbra is blokkolna.
   if (typeof unbanDevicesForIp === 'function') unbanDevicesForIp(ip);
+  if (typeof clearSessionBansForIp === 'function') {
+    clearSessionBansForIp(ip);
+  }
   // Admin feloldás után újra ellenőrzünk: a gyorsítótárazott VPN
   // eredmény ne tartsa bent a tiltást a feloldás ellenére.
   if (typeof ipInfoCache !== 'undefined') ipInfoCache.delete(ip);
@@ -1622,14 +1637,16 @@ function validDeviceId(id) {
 function hashDeviceId(id) {
   return crypto.createHash('sha256').update(String(id)).digest('hex');
 }
-// Eszköz azonosító a kérésből: cookie az elsődleges (adattörlés után
-// is megmaradhat), tartalék a heartbeat által küldött localStorage érték.
+// Eszköz azonosító a kérésből. Heartbeatben a localStorage érték az
+// elsődleges: ha IP-váltás/frissítés után a szerver új eszköz cookie-t
+// adott ki, az nem fedheti el a böngészőben tárolt régebbi (esetleg
+// tiltott) azonosítót. HTML betöltéskor csak cookie áll rendelkezésre.
 function getDeviceId(req) {
   const candidates = [
-    parseCookies(req)[DEVICE_COOKIE],
     req.body && typeof req.body === 'object' ? req.body.deviceId : null,
     req.headers && req.headers['x-szaby-device'],
-    req.query ? req.query.deviceId : null
+    req.query ? req.query.deviceId : null,
+    parseCookies(req)[DEVICE_COOKIE]
   ];
   for (const c of candidates) if (validDeviceId(c)) return c;
   return null;
@@ -1755,24 +1772,72 @@ function getDeviceBanEntry(key) {
   return entry;
 }
 // Eszköz tiltása azonosítóval és/vagy ujjlenyomattal. Saját/fehérlistás
-// IP eszköze nem kerül tiltás alá.
-function banDevice({ deviceIdHash, fingerprint, ip, until, reason, permanent = false }) {
+// IP eszköze nem kerül tiltás alá. Ha ugyanaz az eszköz előbb csak
+// ujjlenyomattal, később tartós azonosítóval is ismertté válik (vagy
+// fordítva), a bejegyzéseket összevonjuk, különben admin feloldás után
+// a másik bejegyzés továbbra is blokkolhatna.
+function banDevice({
+  deviceIdHash, fingerprint, ip, until, reason, permanent = false,
+  sessionId = null
+}) {
   if (ip && (MY_IPS.includes(ip) || WHITELISTED_IPS.includes(ip) || isPrivateIp(ip))) {
     return null;
   }
-  const fpHash = fingerprintOverallHash(fingerprint);
+  const cleanFingerprint = sanitizeFingerprint(fingerprint);
+  const fpHash = fingerprintOverallHash(cleanFingerprint);
   const key = deviceIdHash || (fpHash ? `fp:${fpHash}` : null);
   if (!key) return null;
-  const existing = getDeviceBanEntry(key);
-  const entry = existing || {
+
+  const matchingKeys = new Set();
+  if (getDeviceBanEntry(key)) matchingKeys.add(key);
+  if (fpHash && getDeviceBanEntry(`fp:${fpHash}`)) {
+    matchingKeys.add(`fp:${fpHash}`);
+  }
+  for (const [candidateKey, candidate] of [...bannedDevices.entries()]) {
+    const active = getDeviceBanEntry(candidateKey);
+    if (!active) continue;
+    if (deviceIdHash && active.deviceIdHash === deviceIdHash) {
+      matchingKeys.add(candidateKey);
+    } else if (sessionId && active.sessionIds && active.sessionIds.has(sessionId)) {
+      matchingKeys.add(candidateKey);
+    } else if (cleanFingerprint && active.fingerprint &&
+               fingerprintMatchScore(cleanFingerprint, active.fingerprint).strong) {
+      matchingKeys.add(candidateKey);
+    }
+  }
+
+  const entry = {
     until: 0, reason: '', ips: new Set(), fingerprint: null,
-    notified: new Set(), permanent: false
+    notified: new Set(), permanent: false, deviceIdHash: null,
+    sessionIds: new Set()
   };
+  for (const matchingKey of matchingKeys) {
+    const old = bannedDevices.get(matchingKey);
+    if (!old) continue;
+    entry.until = Math.max(entry.until || 0, old.until || 0);
+    entry.permanent = entry.permanent || !!old.permanent;
+    if (old.reason) entry.reason = old.reason;
+    for (const oldIp of old.ips || []) entry.ips.add(oldIp);
+    for (const notified of old.notified || []) entry.notified.add(notified);
+    for (const oldSessionId of old.sessionIds || []) {
+      entry.sessionIds.add(oldSessionId);
+    }
+    if (old.deviceIdHash) entry.deviceIdHash = old.deviceIdHash;
+    if (old.fingerprint) {
+      entry.fingerprint = { ...(entry.fingerprint || {}), ...old.fingerprint };
+    }
+    if (matchingKey !== key) bannedDevices.delete(matchingKey);
+  }
+
   entry.until = permanent ? Infinity : Math.max(entry.until || 0, until || 0);
   entry.permanent = entry.permanent || permanent;
   if (reason) entry.reason = reason;
   if (ip) entry.ips.add(ip);
-  if (fingerprint) entry.fingerprint = { ...(entry.fingerprint || {}), ...fingerprint };
+  if (deviceIdHash) entry.deviceIdHash = deviceIdHash;
+  if (sessionId) entry.sessionIds.add(sessionId);
+  if (cleanFingerprint) {
+    entry.fingerprint = { ...(entry.fingerprint || {}), ...cleanFingerprint };
+  }
   bannedDevices.set(key, entry);
   return { key, ...entry };
 }
@@ -1792,13 +1857,19 @@ function banPermanentIp(ip, reason = '') {
   permanentBannedIPs.add(ip);
   savePermanentBans();
   banDeviceForIp(ip, Infinity, reason, true);
+  if (typeof bindSessionsForIpBan === 'function') {
+    bindSessionsForIpBan(ip, Infinity, reason, true);
+  }
 }
 function unbanPermanentIp(ip) {
   permanentBannedIPs.delete(ip);
   savePermanentBans();
   unbanDevicesForIp(ip);
+  if (typeof clearSessionBansForIp === 'function') {
+    clearSessionBansForIp(ip);
+  }
 }
-// Eszköz feloldása az összekötött IP-k tiltását is oldja.
+// Eszköz feloldása az összekötött IP-k és sessionök tiltását is oldja.
 function unbanDevice(key) {
   const entry = bannedDevices.get(key);
   if (!entry) return false;
@@ -1813,6 +1884,9 @@ function unbanDevice(key) {
         if (k.startsWith(ip + '|')) vpnNotifiedIps.delete(k);
       }
     }
+  }
+  if (typeof clearSessionBansForDevice === 'function') {
+    clearSessionBansForDevice(key, entry);
   }
   return true;
 }
@@ -1920,17 +1994,29 @@ function getClientSessionId(req) {
   return null;
 }
 
-function getVisitorSession(req) {
+function findVisitorSession(req) {
+  // Heartbeatben a localStorage session az elsődleges. IP-váltás után
+  // egy HTML frissítés új session cookie-t adhat ki, mielőtt a heartbeat
+  // lefutna; ez nem fedheti el a böngészőben tárolt régebbi sessiont,
+  // amelyhez az eredeti IP és az esetleges tiltás tartozik.
   const cookieId = parseCookies(req)[SESSION_COOKIE];
-  const id = validSessionId(cookieId) ? cookieId : getClientSessionId(req);
-  if (!id) return null;
-  const entry = visitorSessions.get(id);
-  if (!entry) return null;
-  if (Date.now() > entry.expires) {
-    visitorSessions.delete(id);
-    return null;
+  const candidates = [getClientSessionId(req), cookieId];
+  for (const id of candidates) {
+    if (!validSessionId(id)) continue;
+    const entry = visitorSessions.get(id);
+    if (!entry) continue;
+    if (Date.now() > entry.expires) {
+      visitorSessions.delete(id);
+      continue;
+    }
+    return { id, entry };
   }
-  return { id, ...entry };
+  return null;
+}
+
+function getVisitorSession(req) {
+  const found = findVisitorSession(req);
+  return found ? { id: found.id, ...found.entry } : null;
 }
 
 function setSessionCookie(req, res, id) {
@@ -1943,41 +2029,244 @@ function setSessionCookie(req, res, id) {
   res.setHeader('Set-Cookie', prev ? [].concat(prev, cookie) : cookie);
 }
 
+function activeBanInfoForIp(ip) {
+  if (!ip) return null;
+  if (typeof permanentBannedIPs !== 'undefined' &&
+      permanentBannedIPs.has(ip)) {
+    return {
+      ip, until: Infinity, reason: 'Végleges tiltás', permanent: true
+    };
+  }
+  const info = getBanInfo(ip);
+  return info ? { ip, ...info, permanent: false } : null;
+}
+
+function sessionBanInfo(entry) {
+  if (!entry) return null;
+  if (entry.permanentBan) {
+    return {
+      ip: entry.originalIp || entry.currentIp || null,
+      until: Infinity,
+      reason: entry.banReason || 'Eszköz tiltás',
+      permanent: true
+    };
+  }
+  if (entry.bannedUntil && Date.now() <= entry.bannedUntil) {
+    return {
+      ip: entry.originalIp || entry.currentIp || null,
+      until: entry.bannedUntil,
+      reason: entry.banReason || 'Eszköz tiltás',
+      permanent: false
+    };
+  }
+  if (entry.bannedUntil && Date.now() > entry.bannedUntil) {
+    entry.bannedUntil = 0;
+    entry.banReason = '';
+  }
+  // Ha a sessionhöz tartozó eredeti IP időközben tiltást kapott, a
+  // session akkor is tiltottnak számít, ha a tiltás pillanatában még
+  // nem volt ismert az eszköz azonosító/ujjlenyomat.
+  return activeBanInfoForIp(entry.originalIp);
+}
+
+function markSessionBanned(entry, info) {
+  if (!entry || !info) return;
+  if (info.permanent) {
+    entry.permanentBan = true;
+    entry.bannedUntil = Infinity;
+  } else {
+    entry.bannedUntil = Math.max(entry.bannedUntil || 0, info.until || 0);
+  }
+  if (info.reason) entry.banReason = info.reason;
+  entry.expires = Math.max(
+    entry.expires || 0,
+    Date.now() + SESSION_TTL_MS,
+    info.permanent ? Date.now() + SESSION_TTL_MS : (info.until || 0)
+  );
+}
+
+function clearSessionBan(entry) {
+  if (!entry) return;
+  entry.bannedUntil = 0;
+  entry.banReason = '';
+  entry.permanentBan = false;
+}
+
+// Eszköz adat utólagos hozzákötése aktív IP/session tiltáshoz. Ez a
+// kulcs ahhoz, hogy internetváltás és frissítés után se engedjen vissza:
+// ha a tiltáskor még nem érkezett meg az azonosító/ujjlenyomat, a későbbi
+// heartbeat ugyanazzal a sessionnel elküldi, és itt tiltás alá kerül.
+function bindDeviceIdentityToActiveBans({
+  ip = null, session = null, deviceIdHash = null, fingerprint = null
+} = {}) {
+  const found = session && session.entry
+    ? session
+    : session && session.id && visitorSessions.has(session.id)
+      ? { id: session.id, entry: visitorSessions.get(session.id) }
+      : null;
+  const entry = found ? found.entry : null;
+  const infos = [];
+  const sessionInfo = sessionBanInfo(entry);
+  if (sessionInfo) infos.push(sessionInfo);
+  for (const candidateIp of [entry && entry.originalIp, ip]) {
+    const info = activeBanInfoForIp(candidateIp);
+    if (info && !infos.some(existing =>
+      existing.ip === info.ip && existing.until === info.until)) {
+      infos.push(info);
+    }
+  }
+  if (!infos.length) return null;
+
+  const chosen = infos.find(info => info.permanent) ||
+    infos.reduce((best, info) =>
+      !best || (info.until || 0) > (best.until || 0) ? info : best, null);
+  if (entry) markSessionBanned(entry, chosen);
+
+  const identityHash = deviceIdHash || (entry && entry.deviceIdHash) || null;
+  const identityFingerprint = sanitizeFingerprint(fingerprint) ||
+    (entry && entry.fingerprint) || null;
+  let deviceBan = null;
+  if (identityHash || identityFingerprint) {
+    deviceBan = banDevice({
+      deviceIdHash: identityHash,
+      fingerprint: identityFingerprint,
+      // A tiltott IP-t kötjük össze, nem feltétlenül az aktuálisat:
+      // így a másik IP-ről történő próbálkozás naplózása sem marad el.
+      ip: chosen.ip || ip,
+      until: chosen.until,
+      reason: chosen.reason,
+      permanent: !!chosen.permanent,
+      sessionId: found ? found.id : null
+    });
+  }
+  return { ...chosen, deviceBan };
+}
+
+function rememberSessionDeviceIdentity(req, deviceIdentity, ip = null) {
+  const found = findVisitorSession(req);
+  if (!found) return null;
+  const identity = deviceIdentity || {};
+  if (identity.deviceIdHash) found.entry.deviceIdHash = identity.deviceIdHash;
+  const fingerprint = sanitizeFingerprint(identity.fingerprint);
+  if (fingerprint) {
+    found.entry.fingerprint = {
+      ...(found.entry.fingerprint || {}), ...fingerprint
+    };
+  }
+  bindDeviceIdentityToActiveBans({
+    ip,
+    session: found,
+    deviceIdHash: found.entry.deviceIdHash,
+    fingerprint: found.entry.fingerprint
+  });
+  return found;
+}
+
+// IP tiltásakor minden hozzá tartozó session tiltott állapotba kerül,
+// és a sessionhöz már ismert eszköz adat is eszköztiltást kap.
+function bindSessionsForIpBan(ip, until, reason, permanent = false) {
+  if (!ip) return;
+  const info = { ip, until, reason, permanent };
+  for (const [id, entry] of visitorSessions.entries()) {
+    if (entry.originalIp !== ip && entry.currentIp !== ip) continue;
+    markSessionBanned(entry, info);
+    if (entry.deviceIdHash || entry.fingerprint) {
+      banDevice({
+        deviceIdHash: entry.deviceIdHash,
+        fingerprint: entry.fingerprint,
+        ip,
+        until,
+        reason,
+        permanent,
+        sessionId: id
+      });
+    }
+  }
+}
+
+function clearSessionBansForIp(ip) {
+  if (!ip) return;
+  for (const entry of visitorSessions.values()) {
+    if (entry.originalIp === ip || entry.currentIp === ip) {
+      clearSessionBan(entry);
+    }
+  }
+}
+
+function clearSessionBansForDevice(key, deviceEntry) {
+  for (const [id, entry] of visitorSessions.entries()) {
+    const sameSession = deviceEntry && deviceEntry.sessionIds &&
+      deviceEntry.sessionIds.has(id);
+    const sameDevice = entry.deviceIdHash &&
+      (entry.deviceIdHash === key ||
+       (deviceEntry && entry.deviceIdHash === deviceEntry.deviceIdHash));
+    const sameIp = deviceEntry && deviceEntry.ips &&
+      (deviceEntry.ips.has(entry.originalIp) ||
+       deviceEntry.ips.has(entry.currentIp));
+    const sameFingerprint = entry.fingerprint && deviceEntry &&
+      deviceEntry.fingerprint &&
+      fingerprintMatchScore(entry.fingerprint, deviceEntry.fingerprint).strong;
+    if (sameSession || sameDevice || sameIp || sameFingerprint) {
+      clearSessionBan(entry);
+    }
+  }
+}
+
+function getSessionBanForRequest(req) {
+  const found = findVisitorSession(req);
+  if (!found) return null;
+  const info = sessionBanInfo(found.entry);
+  return info ? { ...info, session: found } : null;
+}
+
 // Session létrehozása/frissítése ismert eredeti IP-vel. Csak nyilvános
 // IP-t tárolunk eredetiként; VPN IP-t nem rögzítünk új eredetiként
 // (updateOriginal=false esetén meglévő sessiont csak érintünk).
+// Tiltott session eredeti IP-jét IP-váltás/frissítés nem írhatja felül,
+// különben a tiltás nyoma elveszne és visszaengedne.
 function ensureVisitorSession(req, res, ip, userAgent, updateOriginal = true) {
-  const existing = getVisitorSession(req);
+  const existing = findVisitorSession(req);
   const now = Date.now();
   if (existing) {
-    const entry = visitorSessions.get(existing.id);
+    const entry = existing.entry;
     entry.currentIp = ip || entry.currentIp;
     entry.lastSeenAt = now;
-    entry.expires = now + SESSION_TTL_MS;
+    entry.expires = Math.max(now + SESSION_TTL_MS, entry.expires || 0);
     if (userAgent) entry.userAgent = String(userAgent).slice(0, 500);
-    if (updateOriginal && ip && !isPrivateIp(ip)) entry.originalIp = ip;
-    // Ha a cookie hiányzott (csak localStorage azonosító jött),
-    // újra kiadjuk a cookie-t ugyanazzal az azonosítóval.
+    const banned = sessionBanInfo(entry);
+    if (banned) markSessionBanned(entry, banned);
+    if (updateOriginal && ip && !isPrivateIp(ip) && !banned &&
+        !activeBanInfoForIp(ip)) {
+      entry.originalIp = ip;
+    }
+    // Ha a cookie hiányzott vagy újabb session cookie fedné el a
+    // localStorage sessiont, újra kiadjuk a cookie-t a régi azonosítóval.
     if (res && parseCookies(req)[SESSION_COOKIE] !== existing.id) {
       setSessionCookie(req, res, existing.id);
     }
     return { id: existing.id, ...entry };
   }
   if (!updateOriginal || !ip || isPrivateIp(ip)) return null;
-  // A kliens localStorage azonosítóját átvesszük, ha érvényes és még
-  // nem létezik hozzá session: így cookie nélkül is összeköthető az
-  // eredeti IP a későbbi VPN IP-vel.
+  // A kliens localStorage vagy meglévő cookie azonosítóját átvesszük, ha
+  // érvényes és még nem létezik hozzá session: így cookie/session
+  // folytonosság mellett köthető össze az eredeti IP a későbbi IP-vel.
   const clientId = getClientSessionId(req);
-  const id = (clientId && !visitorSessions.has(clientId))
-    ? clientId
-    : crypto.randomBytes(32).toString('base64url');
+  const cookieId = parseCookies(req)[SESSION_COOKIE];
+  const reusableId = [clientId, cookieId].find(id =>
+    validSessionId(id) && !visitorSessions.has(id));
+  const id = reusableId || crypto.randomBytes(32).toString('base64url');
   const entry = {
     originalIp: ip,
     currentIp: ip,
     userAgent: userAgent ? String(userAgent).slice(0, 500) : '',
     createdAt: now,
     lastSeenAt: now,
-    expires: now + SESSION_TTL_MS
+    expires: now + SESSION_TTL_MS,
+    deviceIdHash: null,
+    fingerprint: null,
+    bannedUntil: 0,
+    banReason: '',
+    permanentBan: false
   };
   visitorSessions.set(id, entry);
   setSessionCookie(req, res, id);
@@ -1998,7 +2287,11 @@ function getSessionOriginalIp(req) {
 // esetén is összeköthető maradjon az eredeti IP).
 function sessionIdForResponse(req) {
   const session = getVisitorSession(req);
-  return session ? session.id : getClientSessionId(req);
+  if (session) return session.id;
+  const clientId = getClientSessionId(req);
+  if (clientId) return clientId;
+  const cookieId = parseCookies(req)[SESSION_COOKIE];
+  return validSessionId(cookieId) ? cookieId : null;
 }
 
 setInterval(() => {
@@ -2199,20 +2492,66 @@ app.use((req, res, next) => {
   if (req.path === '/admin' || req.path.startsWith('/admin/')) return next();
   const ip = getClientIp(req);
   if (!MY_IPS.includes(ip) && !WHITELISTED_IPS.includes(ip)) {
+    const sessionBan = getSessionBanForRequest(req);
+    const session = sessionBan ? sessionBan.session : findVisitorSession(req);
+    const deviceId = getDeviceId(req);
+    const deviceIdentity = {
+      deviceIdHash: deviceId ? hashDeviceId(deviceId) : null,
+      fingerprint: session && session.entry ? session.entry.fingerprint : null
+    };
+    if (session) {
+      rememberSessionDeviceIdentity(req, deviceIdentity, ip);
+    } else {
+      bindDeviceIdentityToActiveBans({
+        ip, deviceIdHash: deviceIdentity.deviceIdHash,
+        fingerprint: deviceIdentity.fingerprint
+      });
+    }
     if (permanentBannedIPs.has(ip)) return sendBannedPage(res, 'banned-permanent.html');
     if (isIpBanned(ip)) return sendBannedPage(res, 'banned-ip.html', ip);
     // Tiltott eszköz másik IP-ről (cookie azonosító alapján azonnal).
-    const deviceBan = checkDeviceBan(ip, getDeviceId(req), null);
+    const deviceBan = checkDeviceBan(ip, deviceId, deviceIdentity.fingerprint);
     if (deviceBan) {
       const fullUrl = `${req.protocol}://${req.get('host')}${req.originalUrl}`;
       notifyDeviceBanAttempt(ip, fullUrl, deviceBan,
         req.headers['user-agent'] || '').catch(e =>
         console.error('Eszköz tiltás napló hiba:', e.message));
+      if (session) {
+        markSessionBanned(session.entry, {
+          ip,
+          until: deviceBan.entry.until,
+          reason: deviceBan.entry.reason,
+          permanent: !!deviceBan.entry.permanent
+        });
+        banDevice({
+          deviceIdHash: deviceIdentity.deviceIdHash,
+          fingerprint: deviceIdentity.fingerprint,
+          ip,
+          until: deviceBan.entry.until,
+          reason: deviceBan.entry.reason,
+          permanent: !!deviceBan.entry.permanent,
+          sessionId: session.id
+        });
+      }
       if (deviceBan.entry.permanent) {
         return sendBannedPage(res, 'banned-permanent.html');
       }
       return sendBannedPage(res, 'banned-ip.html', ip,
         deviceBanInfoForPage(deviceBan));
+    }
+    // Tiltott session másik IP-ről akkor is blokkol, ha eszköz
+    // azonosító/ujjlenyomat még nem kötődött a tiltáshoz. Az eredeti
+    // IP-t ilyenkor nem írjuk felül az új IP-vel.
+    if (sessionBan) {
+      if (sessionBan.permanent) {
+        return sendBannedPage(res, 'banned-permanent.html');
+      }
+      return sendBannedPage(res, 'banned-ip.html', ip, {
+        until: sessionBan.until,
+        reason: (sessionBan.reason || 'Eszköz tiltás') +
+          ' (tiltott eszköz/session, másik IP-ről sem léphet be)',
+        permanent: false
+      });
     }
   }
   next();
@@ -2296,7 +2635,7 @@ async function notifyVpnOnce(ip, fullUrl, info, options = {}) {
 // a 48 órás tiltást, ahogy korábban. Saját/fehérlistás eredeti IP nem
 // tiltódik. Tiltás alatt ismételt próbálkozás nem hosszabbít és nem
 // küld újabb naplókat.
-async function applyHeartbeatVpnBan(ip, fullUrl, info, userAgent, originalIp = null) {
+async function applyHeartbeatVpnBan(ip, fullUrl, info, userAgent, originalIp = null, context = {}) {
   const original = originalIp ? normalizeIp(originalIp) : null;
   const protectedOriginal = !!(original && original !== ip &&
     (MY_IPS.includes(original) || WHITELISTED_IPS.includes(original) ||
@@ -2309,7 +2648,27 @@ async function applyHeartbeatVpnBan(ip, fullUrl, info, userAgent, originalIp = n
     originalIp: distinctOriginal ? original : null,
     vpnIp: ip, distinctOriginal, protectedOriginal
   };
+  // Az aktuális heartbeat eszköz adatát és sessionjét explicit módon
+  // kötjük a tiltáshoz. Így nem számít, hogy az azonosító/ujjlenyomat
+  // csak ebben a kérésben érkezett meg először.
+  const contextIdentity = context.deviceIdentity || {};
+  if (banTarget && (contextIdentity.deviceIdHash || contextIdentity.fingerprint)) {
+    rememberDeviceInfo(banTarget, userAgent, context.clientDevice || null,
+      contextIdentity);
+  }
+  if (context.req && (contextIdentity.deviceIdHash || contextIdentity.fingerprint)) {
+    rememberSessionDeviceIdentity(context.req, contextIdentity, ip);
+  }
   if (banTarget && (isIpBanned(banTarget) || permanentBannedIPs.has(banTarget))) {
+    // Már tiltott cél esetén is utólag hozzákötjük a most érkezett
+    // sessiont/eszközt, különben IP-váltás után visszaengedhetne.
+    const session = context.req ? findVisitorSession(context.req) : null;
+    bindDeviceIdentityToActiveBans({
+      ip: banTarget,
+      session,
+      deviceIdHash: contextIdentity.deviceIdHash,
+      fingerprint: contextIdentity.fingerprint
+    });
     return result;
   }
   if (banTarget) {
@@ -2317,7 +2676,15 @@ async function applyHeartbeatVpnBan(ip, fullUrl, info, userAgent, originalIp = n
     console.log('⛔ 48 órás tiltás (VPN bekapcsolása az oldal használata ' +
       `közben): eredeti IP ${banTarget}, VPN IP ${ip}`);
     // Eszköz adat a tiltás naplóhoz az eredeti IP alatt is legyen meg.
-    rememberDeviceInfo(banTarget, userAgent, null);
+    rememberDeviceInfo(banTarget, userAgent, context.clientDevice || null,
+      contextIdentity);
+    const session = context.req ? findVisitorSession(context.req) : null;
+    bindDeviceIdentityToActiveBans({
+      ip: banTarget,
+      session,
+      deviceIdHash: contextIdentity.deviceIdHash,
+      fingerprint: contextIdentity.fingerprint
+    });
   }
   await notifyVpnOnce(ip, fullUrl, info, {
     duringUse: true,
@@ -2380,11 +2747,27 @@ async function handlePresence(req, res) {
   if (deviceId) setDeviceCookie(req, res, deviceId);
   rememberDeviceInfo(ip, userAgent, clientDevice, deviceIdentity);
   // Session alapján tudjuk, melyik eredeti IP-ről kapcsolt VPN-re.
-  const sessionOriginalIp = getSessionOriginalIp(req);
+  // Az eszköz adatot a sessionhöz is hozzákötjük, és ha a session vagy
+  // az eredeti/aktuális IP már tiltva van, utólag eszköztiltás alá
+  // tesszük. Ez zárja be azt a rést, amikor a tiltás pillanatában még
+  // nem érkezett meg az azonosító/ujjlenyomat.
+  const sessionBeforeTouch = findVisitorSession(req);
+  const sessionOriginalIp = sessionBeforeTouch
+    ? sessionBeforeTouch.entry.originalIp : null;
   if (sessionOriginalIp && sessionOriginalIp !== ip) {
     rememberDeviceInfo(sessionOriginalIp, userAgent, clientDevice, deviceIdentity);
   }
+  if (sessionBeforeTouch) {
+    rememberSessionDeviceIdentity(req, deviceIdentity, ip);
+  } else {
+    bindDeviceIdentityToActiveBans({
+      ip,
+      deviceIdHash: deviceIdentity.deviceIdHash,
+      fingerprint: deviceIdentity.fingerprint
+    });
+  }
   touchVisitorSession(req, ip, userAgent);
+  const banContext = { req, deviceIdentity, clientDevice };
   const rawPage = typeof req.query.page === 'string' ? req.query.page
     : (req.body && typeof req.body.page === 'string' ? req.body.page : '/');
   const page = (rawPage.startsWith('/') && !rawPage.startsWith('//'))
@@ -2406,9 +2789,39 @@ async function handlePresence(req, res) {
     } catch (e) {
       console.error('Eszköz tiltás napló hiba:', e.message);
     }
+    // A most használt sessiont és aktuális IP-t is összekötjük az
+    // eszköztiltással, hogy frissítés/IP-váltás után se engedjen vissza.
+    const session = findVisitorSession(req);
+    if (session) {
+      markSessionBanned(session.entry, {
+        ip,
+        until: deviceBan.entry.until,
+        reason: deviceBan.entry.reason,
+        permanent: !!deviceBan.entry.permanent
+      });
+    }
+    banDevice({
+      deviceIdHash: deviceIdentity.deviceIdHash,
+      fingerprint,
+      ip,
+      until: deviceBan.entry.until,
+      reason: deviceBan.entry.reason,
+      permanent: !!deviceBan.entry.permanent,
+      sessionId: session ? session.id : null
+    });
     return res.status(403).json({
       ok: false, banned: true, reason: 'device',
       redirect: deviceBan.entry.permanent
+        ? '/banned-permanent.html' : '/banned-ip.html'
+    });
+  }
+  // Tiltott session másik IP-ről akkor is blokkol, ha eszköz adat még
+  // nem kötődött hozzá. Az eredeti IP ilyenkor nem frissül az új IP-re.
+  const sessionBan = getSessionBanForRequest(req);
+  if (sessionBan) {
+    return res.status(403).json({
+      ok: false, banned: true, reason: 'device',
+      redirect: sessionBan.permanent
         ? '/banned-permanent.html' : '/banned-ip.html'
     });
   }
@@ -2434,7 +2847,7 @@ async function handlePresence(req, res) {
       if (sessionOriginalIp && sessionOriginalIp !== ip) {
         try {
           await applyHeartbeatVpnBan(ip, fullUrl, cached, userAgent,
-            sessionOriginalIp);
+            sessionOriginalIp, banContext);
         } catch (e) {
           console.error('VPN napló küldési hiba:', e.message);
         }
@@ -2444,8 +2857,10 @@ async function handlePresence(req, res) {
         redirect: '/banned-vpn.html'
       });
     }
-    // Nem VPN: ez az aktuális eredeti IP (IP váltás VPN nélkül frissíti).
+    // Nem VPN: ez az aktuális eredeti IP (IP váltás VPN nélkül frissíti,
+    // tiltott sessionnél az ensureVisitorSession ezt megakadályozza).
     ensureVisitorSession(req, res, ip, userAgent);
+    rememberSessionDeviceIdentity(req, deviceIdentity, ip);
     return res.json({ ok: true, banned: false, sessionId: sessionIdForResponse(req), deviceId: deviceId || null });
   }
 
@@ -2471,7 +2886,7 @@ async function handlePresence(req, res) {
       ipInfoPromise.then(async done => {
         if (done && done.vpn && !done.fromCache) {
           await applyHeartbeatVpnBan(ip, fullUrl, done, userAgent,
-            originalForBan);
+            originalForBan, banContext);
         }
       }).catch(err => console.error('Heartbeat háttér hiba:', err.message));
       return res.json({ ok: true, banned: false, pending: true, sessionId: sessionIdForResponse(req), deviceId: deviceId || null });
@@ -2484,7 +2899,7 @@ async function handlePresence(req, res) {
     let banResult = null;
     try {
       banResult = await applyHeartbeatVpnBan(ip, fullUrl, info, userAgent,
-        sessionOriginalIp);
+        sessionOriginalIp, banContext);
     } catch (e) {
       console.error('VPN napló küldési hiba:', e.message);
     }
@@ -2500,6 +2915,7 @@ async function handlePresence(req, res) {
   }
   // Nem VPN: session létrehozása/frissítése ezzel az eredeti IP-vel.
   ensureVisitorSession(req, res, ip, userAgent);
+  rememberSessionDeviceIdentity(req, deviceIdentity, ip);
   return res.json({ ok: true, banned: false, sessionId: sessionIdForResponse(req), deviceId: deviceId || null });
 }
 app.get('/api/presence', asyncHandler(handlePresence));
@@ -2532,16 +2948,31 @@ app.use(async (req, res, next) => {
 
   const ip = getClientIp(req);
   const userAgent = req.headers['user-agent'] || '';
-  const htmlDeviceId = getDeviceId(req);
-  rememberDeviceInfo(ip, userAgent, null, {
-    deviceIdHash: htmlDeviceId ? hashDeviceId(htmlDeviceId) : null,
-    fingerprint: null
-  });
+  let htmlDeviceId = getDeviceId(req);
+  // Eszköz cookie már HTML betöltéskor legyen: így frissítéskor a
+  // szerver azonnal felismeri a tiltott eszközt, nem csak heartbeat
+  // után. Ha localStorage-ban régebbi azonosító van, a heartbeat azt
+  // küldi elsődlegesen, és a szerver cookie-ja ahhoz igazodik.
+  if (!htmlDeviceId) {
+    htmlDeviceId = crypto.randomBytes(32).toString('base64url');
+    setDeviceCookie(req, res, htmlDeviceId);
+  }
+  const serverComponent = serverFingerprintComponent(req);
+  const htmlDeviceIdentity = {
+    deviceIdHash: hashDeviceId(htmlDeviceId),
+    fingerprint: serverComponent ? { server: serverComponent } : null
+  };
+  rememberDeviceInfo(ip, userAgent, null, htmlDeviceIdentity);
   const fullUrl = `${req.protocol}://${req.get('host')}${req.originalUrl}`;
   console.log(`👀 HTML látogatás: ${req.method} ${req.path} IP: ${ip || 'ismeretlen'}`);
 
   const sessionOriginalIp = getSessionOriginalIp(req);
+  if (sessionOriginalIp && sessionOriginalIp !== ip) {
+    rememberDeviceInfo(sessionOriginalIp, userAgent, null, htmlDeviceIdentity);
+  }
+  rememberSessionDeviceIdentity(req, htmlDeviceIdentity, ip);
   touchVisitorSession(req, ip, userAgent);
+  const htmlBanContext = { req, deviceIdentity: htmlDeviceIdentity };
   // Minden HTML válasznál legyen session cookie: ha a session csak
   // localStorage azonosítóval ismert, a cookie-t újra kiadjuk.
   const knownSession = getVisitorSession(req);
@@ -2563,7 +2994,7 @@ app.use(async (req, res, next) => {
     if (sessionOriginalIp && sessionOriginalIp !== ip) {
       try {
         await applyHeartbeatVpnBan(ip, fullUrl, cached, userAgent,
-          sessionOriginalIp);
+          sessionOriginalIp, htmlBanContext);
       } catch (e) {
         console.error('VPN napló küldési hiba:', e.message);
       }
@@ -2576,9 +3007,11 @@ app.use(async (req, res, next) => {
   // ezzel az eredeti IP-vel (későbbi VPN kapcsolás követéséhez).
   if (cached && !cached.vpn && !isPrivateIp(ip)) {
     ensureVisitorSession(req, res, ip, userAgent);
+    rememberSessionDeviceIdentity(req, htmlDeviceIdentity, ip);
   } else if ((MY_IPS.includes(ip) || WHITELISTED_IPS.includes(ip)) &&
              !isPrivateIp(ip)) {
     ensureVisitorSession(req, res, ip, userAgent);
+    rememberSessionDeviceIdentity(req, htmlDeviceIdentity, ip);
   }
 
   countVisit(ip);
@@ -2606,7 +3039,10 @@ app.use(async (req, res, next) => {
           `oldal beengedve, ellenőrzés háttérben folytatódik: ${ip}`);
         // Ideiglenes session a jelenlegi IP-vel, hogy a heartbeat
         // követni tudja a látogatót (tartalék eredeti IP).
-        if (!sessionOriginalIp) ensureVisitorSession(req, res, ip, userAgent);
+        if (!sessionOriginalIp) {
+          ensureVisitorSession(req, res, ip, userAgent);
+          rememberSessionDeviceIdentity(req, htmlDeviceIdentity, ip);
+        }
         processVisitor(ip, fullUrl, visitor, null, ipInfoPromise, userAgent).catch(err =>
           console.error('Látogató feldolgozási hiba:', err.message));
         return next();
@@ -2624,7 +3060,7 @@ app.use(async (req, res, next) => {
           // Session alapján közben kapcsolt VPN-re: 48 órás tiltás az
           // eredeti IP-re, a VPN IP csak sima blokkot kap.
           await applyHeartbeatVpnBan(ip, fullUrl, info, userAgent,
-            sessionOriginalIp);
+            sessionOriginalIp, htmlBanContext);
         } else {
           await notifyVpn(ip, fullUrl, info, { userAgent });
         }
@@ -2635,6 +3071,7 @@ app.use(async (req, res, next) => {
     }
     // Nem VPN: session cookie ezzel az eredeti IP-vel.
     ensureVisitorSession(req, res, ip, userAgent);
+    rememberSessionDeviceIdentity(req, htmlDeviceIdentity, ip);
     // Nem VPN: az oldal megy, a látogató napló a már lekérdezett
     // adatokkal készül (nincs dupla lekérdezés, nincs dupla napló).
     processVisitor(ip, fullUrl, visitor, info, null, userAgent).catch(e =>
@@ -2957,6 +3394,12 @@ app.use(express.static(path.join(__dirname, 'public'), {
     if (filePath.endsWith('.html')) {
       res.setHeader('Cache-Control', 'no-cache');
     }
+    // A heartbeat a védelem része: régi, eszközazonosítót még nem küldő
+    // verzió ne ragadjon a böngésző gyorsítótárában. A HTML hivatkozás
+    // verzióparamétere a már gyorsítótárazott példányt is megkerüli.
+    if (filePath.endsWith(`${path.sep}heartbeat.js`)) {
+      res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+    }
   }
 }));
 
@@ -3022,6 +3465,7 @@ module.exports = {
   geoBlockLines, resolveGeoForLog, notifyBan, notifyVpn,
   banIp, unbanIp, getBanInfo, formatRemainingBanTime, BAN_DURATION_MS, VPN_HEARTBEAT_BAN_MS,
   banDevice, unbanDevice, checkDeviceBan, sanitizeFingerprint,
+  bindDeviceIdentityToActiveBans, getSessionBanForRequest,
   fingerprintMatchScore, serverFingerprintComponent, hashDeviceId,
   banPermanentIp, unbanPermanentIp,
   PROXY_REFRESH_MS, VPN_CHECK_TIMEOUT_MS, getNextProxyRefreshAt, proxyStatusInfoLines, logProxyStatus,
@@ -3043,6 +3487,10 @@ module.exports = {
     deviceInfoCache.clear(); visitorSessions.clear();
   },
   _clearDeviceBansForTest() { bannedDevices.clear(); },
+  _clearBansForTest() {
+    bannedIPs.clear(); bannedDevices.clear(); visitorSessions.clear();
+    deviceInfoCache.clear(); vpnNotifiedIps.clear();
+  },
   _getBannedDevicesForTest() {
     return [...bannedDevices.entries()].map(([key, e]) => ({
       key, until: e.until, permanent: e.permanent, reason: e.reason,

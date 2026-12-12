@@ -1469,7 +1469,101 @@ function unbanIp(ip) {
   // Admin feloldás után újra ellenőrzünk: a gyorsítótárazott VPN
   // eredmény ne tartsa bent a tiltást a feloldás ellenére.
   if (typeof ipInfoCache !== 'undefined') ipInfoCache.delete(ip);
-  if (typeof vpnNotifiedIps !== 'undefined') vpnNotifiedIps.delete(ip);
+  if (typeof vpnNotifiedIps !== 'undefined') {
+    vpnNotifiedIps.delete(ip);
+    // Heartbeat napló kulcsa eredeti IP + VPN IP páros is lehet.
+    for (const key of [...vpnNotifiedIps.keys()]) {
+      if (key.startsWith(ip + '|')) vpnNotifiedIps.delete(key);
+    }
+  }
+}
+
+// ==========================================
+// LÁTOGATÓ MUNKAMENET (session cookie)
+// Az oldal betöltésekor / első heartbeat híváskor HttpOnly cookie-t adunk,
+// és szerver oldalon tároljuk, melyik EREDETI (nem VPN) IP-ről érkezett a
+// látogató. VPN bekapcsolás után a heartbeat ugyanazzal a cookie-val jön
+// (ugyanaz a böngésző), így tudjuk, melyik eredeti IP-ről kapcsolt VPN-re:
+// a 48 órás tiltás az eredeti IP-t éri, a VPN IP csak sima VPN blokkot kap.
+// ==========================================
+const SESSION_COOKIE = 'szaby_session';
+const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const visitorSessions = new Map(); // session id -> { originalIp, currentIp, userAgent, createdAt, lastSeenAt, expires }
+
+function parseCookies(req) {
+  const out = {};
+  const header = req.headers && req.headers.cookie;
+  if (!header) return out;
+  for (const part of String(header).split(';')) {
+    const eq = part.indexOf('=');
+    if (eq <= 0) continue;
+    const name = part.slice(0, eq).trim();
+    const value = part.slice(eq + 1).trim();
+    if (name) {
+      try { out[name] = decodeURIComponent(value); } catch { out[name] = value; }
+    }
+  }
+  return out;
+}
+
+function getVisitorSession(req) {
+  const id = parseCookies(req)[SESSION_COOKIE];
+  if (!id || !/^[A-Za-z0-9_-]{32,128}$/.test(id)) return null;
+  const entry = visitorSessions.get(id);
+  if (!entry) return null;
+  if (Date.now() > entry.expires) {
+    visitorSessions.delete(id);
+    return null;
+  }
+  return { id, ...entry };
+}
+
+function setSessionCookie(req, res, id) {
+  if (!res || res.headersSent || typeof res.setHeader !== 'function') return;
+  const secure = req.secure || req.headers['x-forwarded-proto'] === 'https';
+  res.setHeader('Set-Cookie',
+    `${SESSION_COOKIE}=${encodeURIComponent(id)}; Path=/; HttpOnly; ` +
+    `SameSite=Lax; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}` +
+    (secure ? '; Secure' : ''));
+}
+
+// Session létrehozása/frissítése ismert eredeti IP-vel. Csak nyilvános
+// IP-t tárolunk eredetiként; VPN IP-t nem rögzítünk új eredetiként
+// (updateOriginal=false esetén meglévő sessiont csak érintünk).
+function ensureVisitorSession(req, res, ip, userAgent, updateOriginal = true) {
+  const existing = getVisitorSession(req);
+  const now = Date.now();
+  if (existing) {
+    const entry = visitorSessions.get(existing.id);
+    entry.currentIp = ip || entry.currentIp;
+    entry.lastSeenAt = now;
+    entry.expires = now + SESSION_TTL_MS;
+    if (userAgent) entry.userAgent = String(userAgent).slice(0, 500);
+    if (updateOriginal && ip && !isPrivateIp(ip)) entry.originalIp = ip;
+    return { id: existing.id, ...entry };
+  }
+  if (!updateOriginal || !ip || isPrivateIp(ip)) return null;
+  const id = crypto.randomBytes(32).toString('base64url');
+  const entry = {
+    originalIp: ip,
+    currentIp: ip,
+    userAgent: userAgent ? String(userAgent).slice(0, 500) : '',
+    createdAt: now,
+    lastSeenAt: now,
+    expires: now + SESSION_TTL_MS
+  };
+  visitorSessions.set(id, entry);
+  setSessionCookie(req, res, id);
+  return { id, ...entry };
+}
+
+function touchVisitorSession(req, ip, userAgent) {
+  return ensureVisitorSession(req, null, ip, userAgent, false);
+}
+
+function getSessionOriginalIp(req) {
+  const session = getVisitorSession(req);
+  return session ? session.originalIp : null;
 }
 
 setInterval(() => {
@@ -1477,6 +1571,7 @@ setInterval(() => {
   for (const [ip, until] of bannedIPs) if (now > until) bannedIPs.delete(ip);
   for (const [ip, entry] of ipInfoCache) if (now > entry.expires) ipInfoCache.delete(ip);
   for (const [ip, entry] of deviceInfoCache) if (now > entry.expires) deviceInfoCache.delete(ip);
+  for (const [id, entry] of visitorSessions) if (now > entry.expires) visitorSessions.delete(id);
 }, 60 * 60 * 1000).unref?.();
 
 // Végleges tiltások fájlban (DATA_DIR/banned-permanent-ips.json)
@@ -1654,8 +1749,17 @@ async function notifyVpn(ip, fullUrl, info, options = {}) {
           'kapcsolta be a VPN-t.\n\n'
         : '') +
         `**Oldal:** ${fullUrl}\n` +
+        (options.originalIp
+          ? `**Eredeti IP:** ${options.originalIp}\n`
+          : '') +
+        (options.vpnIp
+          ? `**VPN IP:** ${options.vpnIp}\n`
+          : '') +
         (options.banDuration
-          ? `**Tiltás:** ${options.banDuration} (az IP 48 órára tiltva)\n`
+          ? `**Tiltás:** ${options.banDuration} (` +
+            (options.originalIp
+              ? `az eredeti IP, ${options.originalIp} 48 órára tiltva`
+              : 'az IP 48 órára tiltva') + ')\n'
           : '') +
         (info.vpnProvider ? `**Észlelte:** ${info.vpnProvider}\n` : '') +
         formatGeoData(info.geo, null, ip) +
@@ -1669,34 +1773,70 @@ async function notifyVpn(ip, fullUrl, info, options = {}) {
 // duplázzák a Discord üzenetet. A bejegyzés a gyorsítótárral együtt jár le.
 const vpnNotifiedIps = new Map(); // ip -> meddig nem naplózunk újra
 async function notifyVpnOnce(ip, fullUrl, info, options = {}) {
-  const until = vpnNotifiedIps.get(ip) || 0;
+  const notifyKey = options.notifyKey || ip;
+  const until = vpnNotifiedIps.get(notifyKey) || 0;
   if (Date.now() < until) {
     console.log(`🔕 VPN napló kihagyva (már naplózva): ${ip}`);
     return false;
   }
-  vpnNotifiedIps.set(ip, Date.now() + IP_CACHE_MS);
+  vpnNotifiedIps.set(notifyKey, Date.now() + IP_CACHE_MS);
   await notifyVpn(ip, fullUrl, info, options);
   return true;
 }
 
-// Heartbeat VPN észlelés következménye: 48 órás tiltás + VPN napló +
-// tiltás napló. Tiltás alatt ismételt próbálkozás nem hosszabbít és nem
-// küld újabb naplókat (a presence végpont tiltás-ágán tér vissza).
-async function applyHeartbeatVpnBan(ip, fullUrl, info, userAgent) {
-  if (isIpBanned(ip) || permanentBannedIPs.has(ip)) return false;
-  banIp(ip, VPN_HEARTBEAT_BAN_MS);
-  console.log(`⛔ 48 órás tiltás (VPN bekapcsolása az oldal használata közben): ${ip}`);
-  await notifyVpnOnce(ip, fullUrl, info,
-    { duringUse: true, banDuration: '48 óra', userAgent });
-  await notifyBan({
-    ip,
-    reason: 'VPN bekapcsolása az oldal használata közben',
-    duration: '48 óra',
-    geo: info.geo,
-    page: fullUrl,
+// Heartbeat VPN észlelés következménye: 48 órás tiltás az EREDETI IP-re
+// (amelyről VPN-re kapcsolt), a VPN IP csak sima VPN blokkot kap.
+// Session/eredeti IP hiányában tartalékként a jelenlegi (VPN) IP kapja
+// a 48 órás tiltást, ahogy korábban. Saját/fehérlistás eredeti IP nem
+// tiltódik. Tiltás alatt ismételt próbálkozás nem hosszabbít és nem
+// küld újabb naplókat.
+async function applyHeartbeatVpnBan(ip, fullUrl, info, userAgent, originalIp = null) {
+  const original = originalIp ? normalizeIp(originalIp) : null;
+  const protectedOriginal = !!(original && original !== ip &&
+    (MY_IPS.includes(original) || WHITELISTED_IPS.includes(original) ||
+     isPrivateIp(original)));
+  const distinctOriginal = !!(original && original !== ip && !protectedOriginal);
+  const banTarget = distinctOriginal ? original
+    : protectedOriginal ? null : ip;
+  const result = {
+    applied: false, banTarget,
+    originalIp: distinctOriginal ? original : null,
+    vpnIp: ip, distinctOriginal, protectedOriginal
+  };
+  if (banTarget && (isIpBanned(banTarget) || permanentBannedIPs.has(banTarget))) {
+    return result;
+  }
+  if (banTarget) {
+    banIp(banTarget, VPN_HEARTBEAT_BAN_MS);
+    console.log('⛔ 48 órás tiltás (VPN bekapcsolása az oldal használata ' +
+      `közben): eredeti IP ${banTarget}, VPN IP ${ip}`);
+    // Eszköz adat a tiltás naplóhoz az eredeti IP alatt is legyen meg.
+    rememberDeviceInfo(banTarget, userAgent, null);
+  }
+  await notifyVpnOnce(ip, fullUrl, info, {
+    duringUse: true,
+    banDuration: banTarget ? '48 óra' : null,
+    originalIp: distinctOriginal ? original : null,
+    vpnIp: ip,
+    notifyKey: distinctOriginal ? `${original}|${ip}` : ip,
     userAgent
   });
-  return true;
+  if (banTarget) {
+    await notifyBan({
+      ip: banTarget,
+      reason: 'VPN bekapcsolása az oldal használata közben',
+      duration: '48 óra',
+      geo: info.geo,
+      page: fullUrl,
+      extra: (distinctOriginal
+        ? `**Eredeti IP (48 órára tiltva):** ${original}\n` +
+          `**VPN IP (csak VPN blokk):** ${ip}`
+        : `**VPN IP:** ${ip}`),
+      userAgent
+    });
+  }
+  result.applied = true;
+  return result;
 }
 
 // Heartbeat végpont: az oldal betöltése után a kliens 5 másodpercenként
@@ -1713,6 +1853,12 @@ async function handlePresence(req, res) {
   const clientDevice = (req.body && typeof req.body === 'object' && req.body.device)
     ? req.body.device : req.query;
   rememberDeviceInfo(ip, userAgent, clientDevice);
+  // Session alapján tudjuk, melyik eredeti IP-ről kapcsolt VPN-re.
+  const sessionOriginalIp = getSessionOriginalIp(req);
+  if (sessionOriginalIp && sessionOriginalIp !== ip) {
+    rememberDeviceInfo(sessionOriginalIp, userAgent, clientDevice);
+  }
+  touchVisitorSession(req, ip, userAgent);
   const rawPage = typeof req.query.page === 'string' ? req.query.page
     : (req.body && typeof req.body.page === 'string' ? req.body.page : '/');
   const page = (rawPage.startsWith('/') && !rawPage.startsWith('//'))
@@ -1720,6 +1866,9 @@ async function handlePresence(req, res) {
   const fullUrl = `${req.protocol}://${req.get('host')}${page}`;
 
   if (MY_IPS.includes(ip) || WHITELISTED_IPS.includes(ip) || isPrivateIp(ip)) {
+    // Saját/fehérlistás nyilvános IP eredetiként rögzül, így VPN-re
+    // kapcsoláskor sem tiltódik (védett eredeti IP).
+    if (!isPrivateIp(ip)) ensureVisitorSession(req, res, ip, userAgent);
     return res.json({ ok: true, banned: false });
   }
   if (permanentBannedIPs.has(ip)) {
@@ -1738,12 +1887,24 @@ async function handlePresence(req, res) {
   const cached = getCachedIpInfo(ip);
   if (cached) {
     if (cached.vpn) {
-      // Ismert VPN IP: napló az első észleléskor már kiment.
+      // Ismert VPN IP: sima VPN blokk. Ha session alapján ismert az
+      // eredeti IP és még nincs tiltva, az kapja a 48 órás tiltást
+      // (pl. lassú ellenőrzés után, vagy cookie csak most érkezett).
+      if (sessionOriginalIp && sessionOriginalIp !== ip) {
+        try {
+          await applyHeartbeatVpnBan(ip, fullUrl, cached, userAgent,
+            sessionOriginalIp);
+        } catch (e) {
+          console.error('VPN napló küldési hiba:', e.message);
+        }
+      }
       return res.status(403).json({
         ok: false, banned: true, reason: 'vpn',
         redirect: '/banned-vpn.html'
       });
     }
+    // Nem VPN: ez az aktuális eredeti IP (IP váltás VPN nélkül frissíti).
+    ensureVisitorSession(req, res, ip, userAgent);
     return res.json({ ok: true, banned: false });
   }
 
@@ -1760,9 +1921,16 @@ async function handlePresence(req, res) {
       // már tiltást kap.
       console.warn(`⏱️ Heartbeat VPN ellenőrzés időtúllépés, ` +
         `ellenőrzés háttérben folytatódik: ${ip}`);
+      // Session hiányában ideiglenesen a jelenlegi IP az eredeti
+      // (tartalék viselkedés, ha mégis VPN-nek bizonyul).
+      const provisional = sessionOriginalIp ? null
+        : ensureVisitorSession(req, res, ip, userAgent);
+      const originalForBan = sessionOriginalIp ||
+        (provisional && provisional.originalIp) || null;
       ipInfoPromise.then(async done => {
         if (done && done.vpn && !done.fromCache) {
-          await applyHeartbeatVpnBan(ip, fullUrl, done, userAgent);
+          await applyHeartbeatVpnBan(ip, fullUrl, done, userAgent,
+            originalForBan);
         }
       }).catch(err => console.error('Heartbeat háttér hiba:', err.message));
       return res.json({ ok: true, banned: false, pending: true });
@@ -1772,16 +1940,25 @@ async function handlePresence(req, res) {
   }
 
   if (info && info.vpn) {
+    let banResult = null;
     try {
-      await applyHeartbeatVpnBan(ip, fullUrl, info, userAgent);
+      banResult = await applyHeartbeatVpnBan(ip, fullUrl, info, userAgent,
+        sessionOriginalIp);
     } catch (e) {
       console.error('VPN napló küldési hiba:', e.message);
     }
+    // Ismert eredeti IP esetén a VPN IP csak sima VPN blokkot kap
+    // (banned-vpn.html), a 48 órás tiltás az eredeti IP-t éri.
+    // Session hiányában tartalék: a VPN IP tiltódik, banned-ip.html.
+    const originalBanned = !!(banResult &&
+      (banResult.distinctOriginal || banResult.protectedOriginal));
     return res.status(403).json({
       ok: false, banned: true, reason: 'vpn', banHours: 48,
-      redirect: '/banned-ip.html'
+      redirect: originalBanned ? '/banned-vpn.html' : '/banned-ip.html'
     });
   }
+  // Nem VPN: session létrehozása/frissítése ezzel az eredeti IP-vel.
+  ensureVisitorSession(req, res, ip, userAgent);
   return res.json({ ok: true, banned: false });
 }
 app.get('/api/presence', asyncHandler(handlePresence));
@@ -1818,10 +1995,13 @@ app.use(async (req, res, next) => {
   const fullUrl = `${req.protocol}://${req.get('host')}${req.originalUrl}`;
   console.log(`👀 HTML látogatás: ${req.method} ${req.path} IP: ${ip || 'ismeretlen'}`);
 
+  const sessionOriginalIp = getSessionOriginalIp(req);
+  touchVisitorSession(req, ip, userAgent);
   const cached = getCachedIpInfo(ip);
   if (!MY_IPS.includes(ip) && !WHITELISTED_IPS.includes(ip) && cached && cached.vpn) {
-    // Ismert VPN IP: a napló az első észleléskor már kiment, újabb
-    // Discord üzenetet nem küldünk, csak a tiltott oldalt adjuk.
+    // Ismert VPN IP: sima VPN blokk. Ha session alapján ismert az
+    // eredeti IP (közben kapcsolt VPN-re és frissített), az eredeti IP
+    // kapja a 48 órás tiltást; ismételt próbálkozás nem naplóz újra.
     countVisit(ip);
     recordVisitor({
       time: new Date().toISOString(), ip, page: req.path,
@@ -1829,8 +2009,25 @@ app.use(async (req, res, next) => {
       city: (cached.geo && cached.geo.city) || null,
       vpn: true
     });
-    console.log(`🔕 VPN napló kihagyva (ismert VPN IP gyorsítótárból): ${ip}`);
+    if (sessionOriginalIp && sessionOriginalIp !== ip) {
+      try {
+        await applyHeartbeatVpnBan(ip, fullUrl, cached, userAgent,
+          sessionOriginalIp);
+      } catch (e) {
+        console.error('VPN napló küldési hiba:', e.message);
+      }
+    } else {
+      console.log(`🔕 VPN napló kihagyva (ismert VPN IP gyorsítótárból): ${ip}`);
+    }
     return sendBannedPage(res, 'banned-vpn.html');
+  }
+  // Ismert nem-VPN / saját / fehérlistás nyilvános IP: session cookie
+  // ezzel az eredeti IP-vel (későbbi VPN kapcsolás követéséhez).
+  if (cached && !cached.vpn && !isPrivateIp(ip)) {
+    ensureVisitorSession(req, res, ip, userAgent);
+  } else if ((MY_IPS.includes(ip) || WHITELISTED_IPS.includes(ip)) &&
+             !isPrivateIp(ip)) {
+    ensureVisitorSession(req, res, ip, userAgent);
   }
 
   countVisit(ip);
@@ -1856,6 +2053,9 @@ app.use(async (req, res, next) => {
         // (VPN esetén VPN napló, különben látogató napló).
         console.warn(`⏱️ VPN előellenőrzés időtúllépés (${VPN_CHECK_TIMEOUT_MS} ms), ` +
           `oldal beengedve, ellenőrzés háttérben folytatódik: ${ip}`);
+        // Ideiglenes session a jelenlegi IP-vel, hogy a heartbeat
+        // követni tudja a látogatót (tartalék eredeti IP).
+        if (!sessionOriginalIp) ensureVisitorSession(req, res, ip, userAgent);
         processVisitor(ip, fullUrl, visitor, null, ipInfoPromise, userAgent).catch(err =>
           console.error('Látogató feldolgozási hiba:', err.message));
         return next();
@@ -1869,12 +2069,21 @@ app.use(async (req, res, next) => {
       visitor.city = (info.geo && info.geo.city) || null;
       visitor.vpn = true;
       try {
-        await notifyVpn(ip, fullUrl, info, { userAgent });
+        if (sessionOriginalIp && sessionOriginalIp !== ip) {
+          // Session alapján közben kapcsolt VPN-re: 48 órás tiltás az
+          // eredeti IP-re, a VPN IP csak sima blokkot kap.
+          await applyHeartbeatVpnBan(ip, fullUrl, info, userAgent,
+            sessionOriginalIp);
+        } else {
+          await notifyVpn(ip, fullUrl, info, { userAgent });
+        }
       } catch (e) {
         console.error('VPN napló küldési hiba:', e.message);
       }
       return sendBannedPage(res, 'banned-vpn.html');
     }
+    // Nem VPN: session cookie ezzel az eredeti IP-vel.
+    ensureVisitorSession(req, res, ip, userAgent);
     // Nem VPN: az oldal megy, a látogató napló a már lekérdezett
     // adatokkal készül (nincs dupla lekérdezés, nincs dupla napló).
     processVisitor(ip, fullUrl, visitor, info, null, userAgent).catch(e =>
@@ -2255,7 +2464,7 @@ module.exports = {
   _setProxyAutoRefillForTest(on) { proxyAutoRefillEnabled = !!on; },
   _clearIpInfoCacheForTest() {
     ipInfoCache.clear(); ipInfoInFlight.clear(); vpnNotifiedIps.clear();
-    deviceInfoCache.clear();
+    deviceInfoCache.clear(); visitorSessions.clear();
   },
   _getIpInfoCacheEntryForTest(ip) { return ipInfoCache.get(ip) || null; },
   _setProxyRefreshTimesForTest({ last = null, next = null, refillAt = null, refillReason = null } = {}) {

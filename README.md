@@ -51,11 +51,17 @@ Express alapú weboldal szerver Discord naplózással és IP védelemmel.
 - **Heartbeat VPN észlelés**: a fő oldalak (`public/heartbeat.js`)
   5 másodpercenként lekérdezik a `GET /api/presence` végpontot, így az is
   észlelhető, ha a látogató az oldal betöltése közben kapcsolja be a VPN-t
-  (IP váltás). VPN/proxy/Tor esetén a kliens a `banned-vpn.html` oldalra
-  irányít át, a VPN napló IP-nként egyszer megy ki Discordra. Az
-  ellenőrzés gyorsítótárazott, ezért nem spammeli a Discordot és nem égeti
-  az észlelési limitet; IP váltás önmagában, VPN nélkül nem tilt, saját és
-  fehérlistás IP sem tiltódik.
+  (IP váltás). Az oldal betöltésekor HttpOnly session cookie
+  (`szaby_session`) rögzíti szerver oldalon az eredeti (nem VPN) IP-t;
+  VPN bekapcsolás után a heartbeat ugyanazzal a cookie-val érkezik, ezért
+  a 48 órás tiltás az **eredeti IP-t** éri, a VPN IP csak sima VPN blokkot
+  kap (`banned-vpn.html`). A Discord VPN napló és a tiltás napló mindkét
+  IP-t jelzi (eredeti IP 48 órára tiltva + VPN IP). Session/eredeti IP
+  hiányában tartalékként a VPN IP kapja a 48 órás tiltást. A VPN napló
+  egyszer megy ki Discordra, az ellenőrzés gyorsítótárazott, ezért nem
+  spammeli a Discordot és nem égeti az észlelési limitet; IP váltás
+  önmagában, VPN nélkül nem tilt, saját és fehérlistás IP sem tiltódik.
+  Az eredeti IP tiltása az admin felületen látszik és feloldható.
 - **Eszköz információ a naplókban**: a látogató, VPN és tiltás naplók
   eszköz adatokat is tartalmaznak. Szerver oldalon a User-Agent alapján:
   eszköz típusa (telefon/tablet/PC), operációs rendszer és verzió,

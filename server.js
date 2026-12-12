@@ -1590,25 +1590,30 @@ const bannedDevices = new Map(); // deviceIdHash|fp:<hash> -> { until, reason, i
 const FINGERPRINT_COMPONENTS = [
   'canvas', 'webgl', 'audio', 'fonts', 'voices', 'math', 'intl',
   'webglPrecision', 'display', 'input', 'keyboard', 'screen', 'hardware',
-  'locale', 'browser', 'media', 'storage', 'battery', 'network', 'misc'
+  'locale', 'browser', 'media', 'storage', 'battery', 'network', 'misc',
+  'server'
 ];
 // Súlyok az erős egyezéshez. Stabil, eszközre jellemző jelek nagyobb
-// súllyal; változékony jelek (akku, hálózat, tároló) súly nélkül, hogy
-// se ne segítsék, se ne rontsák az egyezést. A böngésző jel a kliensen
-// verziószám nélkül készül, ezért frissítés után is egyezhet.
+// súllyal; változékony/inkognitóban eltérő jelek (akku, hálózat,
+// tároló, média eszközök száma) súly nélkül, hogy se ne segítsék, se
+// ne rontsák az egyezést. A böngésző jel a kliensen verziószám nélkül
+// készül, ezért frissítés után is egyezhet.
 const FINGERPRINT_WEIGHTS = {
   canvas: 3, webgl: 3, audio: 3, fonts: 2, voices: 2, math: 2,
   intl: 1, webglPrecision: 1, display: 1, input: 1, keyboard: 2,
-  screen: 2, hardware: 2, locale: 1, browser: 1, media: 1, storage: 0,
-  battery: 0, network: 0, misc: 1
+  screen: 2, hardware: 2, locale: 1, browser: 1, media: 0, storage: 0,
+  battery: 0, network: 0, misc: 1, server: 1
 };
 const FINGERPRINT_HIGH_ENTROPY = [
   'canvas', 'webgl', 'audio', 'fonts', 'voices', 'math'
 ];
-// Horgony jelek: legalább az egyiknek egyeznie kell az erős
+// Horgony jelek: canvas VAGY audio egyezése, vagy ha ezek inkognitóban
+// hiányoznak, a WebGL + betűtípusok kombináció egyezése kell az erős
 // egyezéshez. Azonos modellű másik eszköz szinte minden más jelet
 // (képernyő, hardver, hangok, math, Intl stb.) megoszthat, de a
-// canvas/audio renderelés apró eltérései eszközönként különböznek.
+// canvas/audio renderelés apró eltérései eszközönként különböznek:
+// ha a canvas ÉS az audio is összehasonlítható és mindkettő eltér,
+// az vétó, ilyenkor nem blokkolunk (azonos modell védelme).
 const FINGERPRINT_ANCHORS = ['canvas', 'audio'];
 
 function validDeviceId(id) {
@@ -1661,18 +1666,26 @@ function fingerprintOverallHash(fingerprint) {
 }
 // Ujjlenyomat egyezés pontozása, részleges egyezés kezelésével:
 // - csak mindkét oldalon meglévő, súlyozott jelek számítanak;
-//   változékony jelek (akku/hálózat/tároló) nem rontják az arányt;
-// - az arány (egyező súly / összehasonlítható súly) engedi a kisebb
-//   változásokat (böngésző frissítés, preferencia váltás), de nem
-//   engedi, hogy kevés egyező jel sok eltérő mellett blokkoljon;
-// - horgony jel (canvas vagy audio) egyezése kötelező, hogy azonos
-//   modellű másik eszköz ne blokkolódjon tévesen.
-// Erős egyezés: legalább 12 pont, legalább 5 komponens, legalább 3
-// magas entrópiájú jel, legalább 60% arány és horgony egyezés.
+//   változékony jelek (akku/hálózat/tároló/média) nem rontják az
+//   arányt, hiányzó jelek (inkognitó: hanglista, billentyűzet stb.)
+//   pedig nem számítanak eltérésnek;
+// - a döntés elsősorban az egyezési arányon (egyező súly /
+//   összehasonlítható súly) alapul, nem abszolút pontszámon, így
+//   csökkentett jelszettel (inkognitó) is blokkol, ha a rendelkezésre
+//   álló jelek döntő része egyezik;
+// - horgony kell: canvas vagy audio egyezés, hiányukban WebGL +
+//   betűtípusok együttes egyezése;
+// - vétó: ha a canvas és az audio is összehasonlítható és mindkettő
+//   eltér, nem blokkolunk, így azonos modellű másik eszköz (amely
+//   minden modell-jelet megoszt) nem blokkolódik tévesen.
+// Erős egyezés: horgony, legalább 62% arány, legalább 2 magas
+// entrópiájú jel, és (legalább 5 komponens + 9 pont, vagy legalább
+// 4 komponens + 10 pont + 80% arány + 3 magas entrópiájú jel).
 function fingerprintMatchScore(a, b) {
   const result = {
     score: 0, matched: [], mismatched: [], highEntropy: 0,
-    anchor: false, comparable: 0, ratio: 0, strong: false
+    anchor: false, anchorVeto: false, comparable: 0, ratio: 0,
+    strong: false
   };
   if (!a || !b) return result;
   for (const key of FINGERPRINT_COMPONENTS) {
@@ -1683,16 +1696,54 @@ function fingerprintMatchScore(a, b) {
       result.score += weight;
       result.matched.push(key);
       if (FINGERPRINT_HIGH_ENTROPY.includes(key)) result.highEntropy++;
-      if (FINGERPRINT_ANCHORS.includes(key)) result.anchor = true;
     } else {
       result.mismatched.push(key);
     }
   }
+  const matched = new Set(result.matched);
+  const mismatched = new Set(result.mismatched);
+  result.anchor = FINGERPRINT_ANCHORS.some(k => matched.has(k)) ||
+    (matched.has('webgl') && matched.has('fonts'));
+  result.anchorVeto = FINGERPRINT_ANCHORS.every(k => mismatched.has(k));
   result.ratio = result.comparable
     ? result.score / result.comparable : 0;
-  result.strong = result.score >= 12 && result.matched.length >= 5 &&
-    result.highEntropy >= 3 && result.ratio >= 0.6 && result.anchor;
+  result.strong = result.anchor && !result.anchorVeto &&
+    result.ratio >= 0.62 && result.highEntropy >= 2 &&
+    ((result.matched.length >= 5 && result.score >= 9) ||
+     (result.matched.length >= 4 && result.score >= 10 &&
+      result.ratio >= 0.8 && result.highEntropy >= 3));
   return result;
+}
+// Szerver oldali ujjlenyomat komponens a kérés fejléceiből: Client
+// Hints márkák verzió nélkül, mobil/platform jel, Accept-Language
+// elsődleges nyelvei és verzió nélküli User-Agent. Inkognitóban is
+// ugyanazt adja, mint normál módban (modell/platform-verzió szándékosan
+// nincs benne, azt inkognitóban üresen adhatja a böngésző).
+function serverFingerprintComponent(req) {
+  const headers = (req && req.headers) || {};
+  const brands = String(headers['sec-ch-ua'] || '')
+    .split(',')
+    .map(part => {
+      const m = part.match(/"([^"]+)"/);
+      return m ? m[1].trim().toLowerCase() : '';
+    })
+    .filter(Boolean).sort().join(',');
+  const languages = String(headers['accept-language'] || '')
+    .split(',')
+    .map(part => part.split(';')[0].trim().toLowerCase())
+    .filter(Boolean).slice(0, 4).join(',');
+  const uaStable = String(headers['user-agent'] || '')
+    .replace(/\/[\d.]+/g, '')
+    .replace(/\b\d+(\.\d+)+\b/g, '');
+  const parts = [
+    brands,
+    String(headers['sec-ch-ua-mobile'] || ''),
+    String(headers['sec-ch-ua-platform'] || '').replace(/"/g, ''),
+    languages,
+    uaStable
+  ].join('|');
+  if (!parts.replace(/\|/g, '')) return null;
+  return crypto.createHash('sha256').update(parts).digest('hex');
 }
 function getDeviceBanEntry(key) {
   const entry = bannedDevices.get(key);
@@ -2052,6 +2103,12 @@ app.use((req, res, next) => {
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  // Client Hints kérése a következő kérésektől (márkák, platform,
+  // modell a naplóhoz; az ujjlenyomatba csak a stabil, inkognitóban
+  // is azonos részek kerülnek).
+  res.setHeader('Accept-CH',
+    'Sec-CH-UA, Sec-CH-UA-Mobile, Sec-CH-UA-Platform, Sec-CH-UA-Model, ' +
+    'Sec-CH-UA-Platform-Version, Sec-CH-UA-Arch, Sec-CH-UA-Bitness');
   next();
 });
 
@@ -2307,8 +2364,15 @@ async function handlePresence(req, res) {
     ? req.body.device : req.query;
   // Tartós eszköz azonosító + ujjlenyomat hash-ek (nyers adat nélkül).
   const deviceId = getDeviceId(req);
-  const fingerprint = sanitizeFingerprint(
+  const clientFingerprint = sanitizeFingerprint(
     req.body && typeof req.body === 'object' ? req.body.fingerprint : null);
+  // Szerver oldali jel (Client Hints + Accept-Language) hozzáadása:
+  // inkognitóban is stabil, akkor is segít, ha kliens jelek hiányoznak.
+  const serverComponent = serverFingerprintComponent(req);
+  const fingerprint = (clientFingerprint || serverComponent)
+    ? { ...(clientFingerprint || {}),
+        ...(serverComponent ? { server: serverComponent } : {}) }
+    : null;
   const deviceIdentity = {
     deviceIdHash: deviceId ? hashDeviceId(deviceId) : null,
     fingerprint
@@ -2958,7 +3022,8 @@ module.exports = {
   geoBlockLines, resolveGeoForLog, notifyBan, notifyVpn,
   banIp, unbanIp, getBanInfo, formatRemainingBanTime, BAN_DURATION_MS, VPN_HEARTBEAT_BAN_MS,
   banDevice, unbanDevice, checkDeviceBan, sanitizeFingerprint,
-  fingerprintMatchScore, hashDeviceId, banPermanentIp, unbanPermanentIp,
+  fingerprintMatchScore, serverFingerprintComponent, hashDeviceId,
+  banPermanentIp, unbanPermanentIp,
   PROXY_REFRESH_MS, VPN_CHECK_TIMEOUT_MS, getNextProxyRefreshAt, proxyStatusInfoLines, logProxyStatus,
   _setVpnFetcherForTest(fn) { vpnFetcher = fn || fetchVpn; },
   _setGeoFetcherForTest(fn) { geoFetcher = fn || fetchGeo; },

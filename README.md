@@ -186,23 +186,31 @@ internettel/IP-ről se lehessen belépni, amíg a tiltás tart:
    paraméterek és shader precízió, audio, betűtípusok, speech
    synthesis hangok listája, math függvények eredményei, Intl
    formázási sajátosságok és dátumformátum, kijelző képességek
-   (színskála, HDR, sötét mód, csökkentett mozgás), beviteli eszköz
-   (érintés, pointer típus, hover), billentyűzet elrendezés,
-   képernyő tájolás-függetlenül, érintőpontok, RAM, CPU magok,
-   időzóna, nyelvek, platform/modell, böngésző motor verziószám
-   nélkül, plugin/mime típusok, média eszközök darabszáma, tároló
-   becslés, akkumulátor, hálózat, színmélység, pixelarány,
-   doNotTrack, cookie és PDF viewer engedélyezve). Hiányzó jel nem
-   kerül a hash-ek közé, így nem számít egyezésnek. Nyers ujjlenyomat
-   adat nem kerül sem tárolásra, sem Discord naplóba. Azonosító
-   hiányában (adattörlés/inkognitó) csak erős egyezés blokkol:
-   legalább 12 pont súlyozott egyezés, legalább 5 komponens,
-   legalább 3 magas entrópiájú jel, legalább 60%-os egyezési arány,
-   és canvas vagy audio „horgony” jel egyezése. Így böngésző
-   frissítés vagy kisebb változás után is felismeri az eszközt, de
-   azonos modellű másik eszközt (eltérő canvas/audio) nem blokkol
-   tévesen. A változékony jelek (akku, hálózat, tároló) súly
-   nélküliek, nem rontják az egyezést.
+   (színskála, HDR, csökkentett mozgás), beviteli eszköz (érintés,
+   pointer típus, hover), billentyűzet elrendezés, képernyő
+   tájolás-függetlenül, érintőpontok, RAM, CPU magok, GPU, időzóna,
+   nyelvek, platform, böngésző motor verziószám nélkül, média
+   eszközök darabszáma, tároló becslés, akkumulátor, hálózat,
+   színmélység, pixelarány, doNotTrack). A szerver ehhez saját jelet
+   tesz a fejlécekből (Client Hints márkák verzió nélkül,
+   mobil/platform jel, Accept-Language, verzió nélküli User-Agent).
+   Inkognitóban eltérő jelek (modell, platform-verzió, pluginok,
+   sötét mód, tárolók elérhetősége) szándékosan nincsenek benne.
+   Hiányzó jel nem kerül a hash-ek közé, így nem számít egyezésnek
+   és nem is eltérésnek. Nyers ujjlenyomat adat nem kerül sem
+   tárolásra, sem Discord naplóba. A gyűjtés az oldal betöltésekor
+   azonnal, párhuzamosan, jelenkénti időkorláttal fut, hogy
+   inkognitóban is pár másodpercen belül blokkoljon. Azonosító
+   hiányában (adattörlés/inkognitó) csak erős egyezés blokkol, a
+   döntés a rendelkezésre álló jelekhez igazodik: legalább 62%-os
+   egyezési arány, legalább 2 magas entrópiájú jel, legalább 5
+   komponens és 9 pont (vagy 4 komponens, 10 pont, 80% arány, 3
+   magas entrópiájú jel), és horgony jel egyezése (canvas vagy
+   audio, hiányukban WebGL + betűtípusok együtt). Ha a canvas és az
+   audio is összehasonlítható és mindkettő eltér, nem blokkol, így
+   azonos modellű másik eszköz nem blokkolódik tévesen. A
+   változékony jelek (akku, hálózat, tároló, média eszközök száma)
+   súly nélküliek, nem rontják az egyezést.
 3. Másik IP-ről érkező tiltott eszköz tiltott oldalt kap hátralévő
    idővel és okkal, a tiltás naplóba pedig „Tiltott eszköz próbált
    belépni másik IP-ről” üzenet megy, eszköz+IP páronként egyszer.

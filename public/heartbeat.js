@@ -196,7 +196,7 @@
         var done = false;
         var timer = setTimeout(function () {
           if (!done) { done = true; resolve(''); }
-        }, 2000);
+        }, 1200);
         ctx.startRendering().then(function (buffer) {
           if (done) return;
           done = true;
@@ -263,7 +263,7 @@
         var done = false;
         var timer = setTimeout(function () {
           if (!done) { done = true; resolve(read()); }
-        }, 600);
+        }, 250);
         synth.addEventListener('voiceschanged', function () {
           if (done) return;
           var v = read();
@@ -404,7 +404,8 @@
       'reduced-transparency=' +
         mediaQuery('(prefers-reduced-transparency: reduce)'),
       'reduced-data=' + mediaQuery('(prefers-reduced-data: reduce)'),
-      'dark=' + mediaQuery('(prefers-color-scheme: dark)'),
+      // Sötét mód preferencia szándékosan nincs benne: inkognitóban
+      // a böngésző sötét témát kényszeríthet ugyanannál az eszköznél.
       'monochrome=' + mediaQuery('(monochrome)'),
       'update-fast=' + mediaQuery('(update: fast)'),
       'update-slow=' + mediaQuery('(update: slow)'),
@@ -437,7 +438,7 @@
         var done = false;
         var timer = setTimeout(function () {
           if (!done) { done = true; resolve(''); }
-        }, 800);
+        }, 300);
         kb.getLayoutMap().then(function (map) {
           if (done) return;
           done = true;
@@ -473,9 +474,12 @@
       window.devicePixelRatio || '',
       nav.maxTouchPoints || 0
     ].join('|');
+    // Modell/platform-verzió/architektúra szándékosan nincs benne:
+    // inkognitóban üresen adhatja a böngésző, ami eltérést okozna
+    // ugyanannál az eszköznél. A GPU + magok + RAM + érintőpontok
+    // inkognitóban is ugyanazok.
     var hardwareParts = [
-      d.model || '', d.platform || '', d.platformVersion || '',
-      d.architecture || '', d.bitness || '',
+      d.platform || d.navigatorPlatform || nav.platform || '',
       nav.hardwareConcurrency || '', nav.deviceMemory || '',
       nav.maxTouchPoints || 0, d.gpu || '', d.gpuVendor || ''
     ].join('|');
@@ -493,26 +497,16 @@
     var uaStable = (nav.userAgent || '')
       .replace(/\/[\d.]+/g, '')
       .replace(/\b\d+(\.\d+)+\b/g, '');
+    // Plugin/mime lista szándékosan nincs benne: inkognitóban eltérhet.
     var browserParts = [
       uaStable, nav.platform || '', nav.vendor || '',
-      nav.product || '',
-      safe(function () { return nav.plugins ? nav.plugins.length : ''; }, ''),
-      safe(function () {
-        return nav.mimeTypes ? nav.mimeTypes.length : '';
-      }, ''),
-      safe(function () {
-        return Array.from(nav.plugins || []).map(function (pl) {
-          return pl.name;
-        }).sort().join(',');
-      }, '')
+      nav.product || ''
     ].join('|');
+    // Tárolók elérhetősége, cookie/PDF jel szándékosan nincs benne:
+    // inkognitóban eltérhet ugyanannál az eszköznél.
     var miscParts = [
       nav.doNotTrack || window.doNotTrack || '',
-      nav.cookieEnabled, nav.pdfViewerEnabled,
       nav.webdriver ? 'webdriver' : '',
-      safe(function () { return !!window.localStorage; }, ''),
-      safe(function () { return !!window.sessionStorage; }, ''),
-      safe(function () { return !!window.indexedDB; }, ''),
       'ontouchstart' in window
     ].join('|');
     var conn = nav.connection || nav.mozConnection || nav.webkitConnection;
@@ -577,8 +571,20 @@
       ['network', Promise.resolve(networkParts)],
       ['misc', Promise.resolve(miscParts)]
     ];
+    // Minden jel időkorláttal, párhuzamosan: lassú jel (hanglista,
+    // média, akku, tároló) nem késlelteti a blokkolást, legfeljebb
+    // kimarad az első körből.
+    var withSignalTimeout = function (promise, ms) {
+      return Promise.race([
+        Promise.resolve(promise).catch(function () { return ''; }),
+        new Promise(function (resolve) {
+          setTimeout(function () { resolve(''); }, ms);
+        })
+      ]);
+    };
     fingerprintPromise = Promise.all(rawSignals.map(function (pair) {
-      return pair[1].then(function (raw) {
+      var limit = pair[0] === 'audio' ? 1300 : 700;
+      return withSignalTimeout(pair[1], limit).then(function (raw) {
         if (!raw) return null;
         return hashText(raw).then(function (hash) {
           return [pair[0], hash];
@@ -688,9 +694,16 @@
     if (checking || stopped) return;
     checking = true;
     var page = window.location.pathname || '/';
-    collectDeviceInfo().then(function (device) {
-      return collectFingerprint(device).then(function (fp) {
-        return fetch('/api/presence', {
+    // Eszköz adat és ujjlenyomat párhuzamosan: az ujjlenyomat nem vár
+    // a Client Hints lekérdezésre, így inkognitóban is pár
+    // másodpercen belül blokkol a szerver.
+    Promise.all([
+      collectDeviceInfo(),
+      collectFingerprint(collectBasicDevice())
+    ]).then(function (results) {
+      var device = results[0];
+      var fp = results[1];
+      return fetch('/api/presence', {
           method: 'POST',
           credentials: 'same-origin',
           cache: 'no-store',
@@ -700,11 +713,10 @@
             'X-Szaby-Session': sessionId,
             'X-Szaby-Device': deviceId
           },
-          body: JSON.stringify({
-            page: page, device: device, sessionId: sessionId,
-            deviceId: deviceId, fingerprint: fp
-          })
-        });
+        body: JSON.stringify({
+          page: page, device: device, sessionId: sessionId,
+          deviceId: deviceId, fingerprint: fp
+        })
       });
     }).then(function (res) {
       return res.json().catch(function () { return null; }).then(function (data) {
@@ -739,6 +751,9 @@
     });
   }
 
+  // Ujjlenyomat gyűjtés azonnal, script betöltésekor indul, és az
+  // első heartbeat is azonnal fut (nem vár az 5 másodperces körre).
+  collectFingerprint(collectBasicDevice());
   checkPresence();
   setInterval(checkPresence, 5000);
   document.addEventListener('visibilitychange', function () {

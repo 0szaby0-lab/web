@@ -27,6 +27,18 @@
   var worker = null;
   var workerPending = false;
   var workerFailed = false;
+  var debuggerWorker = null;
+  var debuggerWorkerReady = false;
+  var debuggerWorkerFailed = false;
+  var debuggerWorkerPending = false;
+  var debuggerWorkerTimeout = null;
+  var debuggerWorkerSeq = 0;
+  var debuggerWorkerPingId = 0;
+  var debuggerWorkerPingAt = 0;
+  var debuggerTimeoutCount = 0;
+  var debuggerConfirmPending = false;
+  var debuggerWakePending = false;
+  var hiddenSince = 0;
 
   function nowMs() {
     try {
@@ -120,6 +132,10 @@
     timer = null;
     try {
       if (worker) worker.terminate();
+    } catch (e) {}
+    try {
+      if (debuggerWorkerTimeout) clearTimeout(debuggerWorkerTimeout);
+      if (debuggerWorker) debuggerWorker.terminate();
     } catch (e) {}
 
     if (warningMode && suppressWarningLoad) return;
@@ -436,17 +452,74 @@
     return nowMs() - start;
   }
 
-  function runDebuggerCheck() {
-    var at = Date.now();
-    var score = currentScore();
-    var suspicious = score.total >= 25;
-    var periodic = at - startedAt >= 3200 && at - lastDebuggerAt >= 6500;
-    var confirm = suspicious && at - lastDebuggerAt >= 2500;
-    if (!periodic && !confirm) return;
-    lastDebuggerAt = at;
+  function ensureDebuggerWorker() {
+    if (debuggerWorker || debuggerWorkerFailed) return debuggerWorker;
+    try {
+      if (typeof Worker === 'undefined' || typeof Blob === 'undefined' ||
+          !window.URL || typeof URL.createObjectURL !== 'function') {
+        debuggerWorkerFailed = true;
+        return null;
+      }
+      var script = [
+        'onmessage=function(event){var data=event.data||{};',
+        'if(data.type==="ping"){postMessage({type:"pong",id:data.id});return;}',
+        'if(data.type==="check"){debugger;',
+        'postMessage({type:"done",id:data.id});}};'
+      ].join('');
+      var url = URL.createObjectURL(
+        new Blob([script], { type: 'text/javascript' }));
+      debuggerWorker = new Worker(url);
+      try { URL.revokeObjectURL(url); } catch (e) {}
+      debuggerWorkerReady = false;
+      debuggerWorkerPingId = ++debuggerWorkerSeq;
+      debuggerWorkerPingAt = Date.now();
+      debuggerWorker.onmessage = function (event) {
+        var data = event && event.data;
+        if (!data) return;
+        if (data.type === 'pong' && data.id === debuggerWorkerPingId) {
+          var pingMs = Date.now() - debuggerWorkerPingAt;
+          // Lassú bemelegítésnél a worker időzítése nem megbízható
+          // bizonyíték. Ilyenkor a főszálas tartalék ellenőrzés marad.
+          if (pingMs > 700 && !document.hidden) {
+            debuggerWorkerFailed = true;
+            try { debuggerWorker.terminate(); } catch (e) {}
+            debuggerWorker = null;
+            return;
+          }
+          debuggerWorkerReady = true;
+          if (debuggerConfirmPending && !stopped) {
+            debuggerConfirmPending = false;
+            runDebuggerCheck(true);
+          }
+          return;
+        }
+        if (data.type === 'done' && debuggerWorkerPending &&
+            data.id === debuggerWorkerSeq) {
+          debuggerWorkerPending = false;
+          debuggerTimeoutCount = 0;
+          if (debuggerWorkerTimeout) clearTimeout(debuggerWorkerTimeout);
+          debuggerWorkerTimeout = null;
+        }
+      };
+      debuggerWorker.onerror = function () {
+        debuggerWorkerPending = false;
+        debuggerWorkerFailed = true;
+        if (debuggerWorkerTimeout) clearTimeout(debuggerWorkerTimeout);
+        debuggerWorkerTimeout = null;
+        try { debuggerWorker.terminate(); } catch (e) {}
+        debuggerWorker = null;
+      };
+      debuggerWorker.postMessage({ type: 'ping', id: debuggerWorkerPingId });
+    } catch (e) {
+      debuggerWorkerFailed = true;
+      debuggerWorker = null;
+    }
+    return debuggerWorker;
+  }
 
-    // Ha a fő szál eleve akadozik, egy hosszú megállás önmagában nem
-    // bizonyíték. Ilyenkor csak gyenge pontot adunk, ismétlés kell.
+  function runMainDebuggerCheck() {
+    // Tartalék, ha worker nem használható. Ez a fő oldalt megállíthatja
+    // „Paused in debugger” állapotban, ezért csak worker hiányában fut.
     var busyTime = controlLoopTime();
     var start = nowMs();
     try {
@@ -459,6 +532,68 @@
     else if (elapsed >= 180) points = 30;
     if (busyTime > 50 && elapsed < 2500) points = Math.min(points, 35);
     recordSignal('debugger-pause', 'debugger', points);
+  }
+
+  function runDebuggerCheck(force) {
+    if (warningMode && suppressWarningLoad) return;
+    var at = Date.now();
+    // Hosszú ideig háttérben lévő lapot a böngésző lefagyaszthatja vagy
+    // erősen lassíthatja. Ilyenkor nem számolunk worker-időtúllépést;
+    // a lapra visszatérve azonnal ellenőrzünk.
+    if (document.hidden && hiddenSince && at - hiddenSince > 45000) return;
+    var score = currentScore();
+    var suspicious = score.total >= 25;
+    var periodic = at - startedAt >= 1700 && at - lastDebuggerAt >= 3500;
+    var confirm = (suspicious || debuggerWakePending) &&
+      at - lastDebuggerAt >= 1200;
+    if (!force && !periodic && !confirm) return;
+
+    var activeWorker = ensureDebuggerWorker();
+    if (!activeWorker || debuggerWorkerFailed) {
+      lastDebuggerAt = at;
+      debuggerWakePending = false;
+      runMainDebuggerCheck();
+      return;
+    }
+    if (!debuggerWorkerReady || debuggerWorkerPending) return;
+    if (controlLoopTime() > 60) return;
+
+    lastDebuggerAt = at;
+    debuggerWakePending = false;
+    debuggerWorkerPending = true;
+    var checkId = ++debuggerWorkerSeq;
+    try {
+      activeWorker.postMessage({ type: 'check', id: checkId });
+    } catch (e) {
+      debuggerWorkerPending = false;
+      debuggerWorkerFailed = true;
+      return;
+    }
+    // A debugger utasítás külön worker szálon fut. DevTools nélkül a
+    // worker azonnal válaszol; csatolt DevTools esetén a worker megáll,
+    // de a fő oldal nem fagy meg. Két egymás utáni időtúllépés kell a
+    // próbálkozás számolásához, hogy egy lassú pillanat ne büntessen.
+    debuggerWorkerTimeout = setTimeout(function () {
+      debuggerWorkerTimeout = null;
+      if (stopped || !debuggerWorkerPending ||
+          checkId !== debuggerWorkerSeq) return;
+      debuggerWorkerPending = false;
+      debuggerTimeoutCount++;
+      try { activeWorker.terminate(); } catch (e) {}
+      if (debuggerWorker === activeWorker) debuggerWorker = null;
+      debuggerWorkerReady = false;
+      if (debuggerTimeoutCount >= 2) {
+        recordSignal('worker-debugger-pause', 'debugger', 100);
+        evaluate();
+        return;
+      }
+      debuggerConfirmPending = true;
+      if (!ensureDebuggerWorker() || debuggerWorkerFailed) {
+        debuggerConfirmPending = false;
+        runMainDebuggerCheck();
+        evaluate();
+      }
+    }, 1100);
   }
 
   function clearConsole() {
@@ -474,6 +609,10 @@
 
   function runCycle() {
     if (stopped) return;
+    if (warningMode && suppressWarningLoad) {
+      stopped = true;
+      return;
+    }
     timer = null;
     cycleSeq++;
     lastCycleAt = Date.now();
@@ -495,16 +634,29 @@
 
   function wakeSoon() {
     if (stopped) return;
-    if (Date.now() - lastCycleAt < 900) return;
+    debuggerWakePending = true;
+    if (Date.now() - lastCycleAt < 900) {
+      schedule(250);
+      return;
+    }
     schedule(250);
   }
 
   try {
+    if (document.hidden) hiddenSince = Date.now();
     document.addEventListener('visibilitychange', function () {
-      if (!document.hidden) wakeSoon();
+      if (document.hidden) {
+        hiddenSince = Date.now();
+      } else {
+        hiddenSince = 0;
+        wakeSoon();
+      }
     });
   } catch (e) {}
   try { window.addEventListener('focus', wakeSoon); } catch (e) {}
 
-  schedule(650);
+  if (!(warningMode && suppressWarningLoad)) {
+    ensureDebuggerWorker();
+    schedule(650);
+  }
 })();

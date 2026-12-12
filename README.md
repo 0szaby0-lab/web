@@ -96,7 +96,7 @@ Express alapú weboldal szerver Discord naplózással és IP védelemmel.
 - **DevTools észlelés és fokozatos tiltás**: a saját
   `public/devtools-guard.js` mobilon is fut, és a külön lapon/ablakban,
   de az oldalhoz csatolt DevTools-t is több független jellel keresi
-  (konzolcsapdák, konzol- és worker-időzítés, debugger-megállás,
+  (konzolcsapdák, konzol- és worker-időzítés, workerben futó debugger-megállás (így a fő oldal nem fagy meg „Paused in debugger” állapotban),
   asztali gépen dokkolt méret). Az F12 és a Ctrl+Shift+I/J/C is ugyanazt
   a számlálót növeli. Külső CDN-től nem függ, egyetlen téves jel nem
   számít próbálkozásnak; csak megerősített jelzés kerül a szerveroldali

@@ -95,6 +95,15 @@ const ASSET_RATE_LIMIT_PER_MIN = Math.max(1,
   parseInt(process.env.ASSET_RATE_LIMIT_PER_MIN || '240', 10) || 240);
 const ASSET_RATE_BLOCK_MS = Math.max(1,
   parseInt(process.env.ASSET_RATE_BLOCK_MINUTES || '5', 10) || 5) * 60 * 1000;
+// Aláírt fájllinkek: statikus fájlok csak rövid életű, sessionhöz
+// kötött tokennel töltődnek be. A titok env-ből adható; ha nincs,
+// induláskor véletlen titok készül (újrainduláskor a régi linkek
+// érvényüket vesztik, ami a rövid élettartam miatt nem gond).
+const ASSET_TOKEN_TTL_MS = Math.min(60, Math.max(1,
+  parseInt(process.env.ASSET_TOKEN_TTL_MINUTES || '10', 10) || 10)) * 60 * 1000;
+const ASSET_TOKEN_SECRET = process.env.ASSET_TOKEN_SECRET
+  ? crypto.createHash('sha256').update(process.env.ASSET_TOKEN_SECRET).digest()
+  : crypto.randomBytes(32);
 
 const EGYEDI_UZENET = '>>> **SZABY RENDSZER AKTÍV!** Új látogató a rendszeren. Minden védelem éles.';
 
@@ -4213,6 +4222,551 @@ function checkAssetRateLimit(req, res) {
   return true;
 }
 
+// ==========================================
+// ALÁÍRT, LEJÁRÓ FÁJLLINKEK + VÍZJEL + KÓDVÉDELEM
+// A HTML oldalakba a szerver sessionhöz kötött, kb. 10 percig élő
+// aláírt URL-eket ír. Token nélkül, lejárt tokennel vagy másik
+// session tokenjével a fájl tiltott. A meglévő referer/hotlink/
+// letöltőprogram védelem emellett is megmarad. A képeken/videón
+// finom SZABY vízjel jelenik meg, a kiszolgált JS pedig kódolt,
+// nehezen olvasható formában megy ki (a repo forrása olvasható marad).
+// Őszinte korlát: amit a böngésző megjelenít, azt a látogató elvileg
+// le tudja menteni (képernyőkép, gyorsítótár); ez a védelem a
+// közvetlen, továbbküldött és tömeges letöltést zárja ki.
+// ==========================================
+const ASSET_SESSION_COOKIE = 'szaby_asset_session';
+const ASSET_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+const transformedAssetCache = new Map(); // path -> {mtimeMs,size,body,etag}
+
+function appendSetCookie(res, cookie) {
+  if (!res || res.headersSent || typeof res.setHeader !== 'function') return;
+  const prev = res.getHeader && res.getHeader('Set-Cookie');
+  res.setHeader('Set-Cookie', prev ? [].concat(prev, cookie) : cookie);
+}
+
+function assetSessionId(req, res = null, create = false) {
+  const existing = parseCookies(req)[ASSET_SESSION_COOKIE];
+  if (validSessionId(existing)) return existing;
+  if (!create || !res) return null;
+  const id = crypto.randomBytes(32).toString('base64url');
+  const secure = req.secure || req.headers['x-forwarded-proto'] === 'https';
+  appendSetCookie(res,
+    `${ASSET_SESSION_COOKIE}=${encodeURIComponent(id)}; Path=/; HttpOnly; ` +
+    `SameSite=Lax; Max-Age=${Math.floor(ASSET_SESSION_TTL_MS / 1000)}` +
+    (secure ? '; Secure' : ''));
+  return id;
+}
+
+function assetTokenExpiry(now = Date.now()) {
+  // Kb. 10 perc, percenkénti kerekítéssel: így a link sosem jár le
+  // szinte azonnal, de ugyanabban a percben ugyanaz az URL készül
+  // (böngésző cache barát).
+  return Math.ceil((now + ASSET_TOKEN_TTL_MS) / 60000) * 60000;
+}
+
+function createAssetToken(assetPath, bindingId, expiresAt = assetTokenExpiry()) {
+  const cleanPath = '/' + String(assetPath || '').replace(/^\/+/, '');
+  const bindingHash = crypto.createHash('sha256')
+    .update(String(bindingId || '')).digest('hex');
+  const payload = `${cleanPath}\n${expiresAt}\n${bindingHash}`;
+  const signature = crypto.createHmac('sha256', ASSET_TOKEN_SECRET)
+    .update(payload).digest('base64url');
+  return `v1.${expiresAt}.${signature}`;
+}
+
+function signedAssetUrl(assetPath, bindingId, existingQuery = '', hash = '') {
+  const params = new URLSearchParams(existingQuery || '');
+  params.delete('st');
+  params.set('st', createAssetToken(assetPath, bindingId));
+  const query = params.toString();
+  return assetPath + (query ? `?${query}` : '') + (hash || '');
+}
+
+function resolveLocalAssetUrl(rawUrl, baseDir = '/', host = '') {
+  if (typeof rawUrl !== 'string') return null;
+  const raw = rawUrl.trim();
+  if (!raw || raw.startsWith('#') || raw.startsWith('//') ||
+      /^(data|blob|mailto|tel|javascript|about):/i.test(raw)) return null;
+
+  let pathname = raw;
+  let query = '';
+  let hash = '';
+  const hashIndex = pathname.indexOf('#');
+  if (hashIndex >= 0) {
+    hash = pathname.slice(hashIndex);
+    pathname = pathname.slice(0, hashIndex);
+  }
+  const queryIndex = pathname.indexOf('?');
+  if (queryIndex >= 0) {
+    query = pathname.slice(queryIndex + 1);
+    pathname = pathname.slice(0, queryIndex);
+  }
+
+  if (/^https?:\/\//i.test(pathname)) {
+    try {
+      const parsed = new URL(pathname);
+      if (!host || parsed.host.toLowerCase() !== String(host).toLowerCase()) {
+        return null;
+      }
+      pathname = parsed.pathname;
+    } catch {
+      return null;
+    }
+  } else if (/^[a-z][a-z0-9+.-]*:/i.test(pathname)) {
+    return null;
+  }
+
+  let decoded;
+  try {
+    decoded = decodeURIComponent(pathname);
+  } catch {
+    return null;
+  }
+  const base = '/' + String(baseDir || '/').replace(/^\/+|\/+$/g, '');
+  const joined = decoded.startsWith('/')
+    ? decoded
+    : `${base === '/' ? '' : base}/${decoded}`;
+  const assetPath = path.posix.normalize(joined);
+  if (!assetPath.startsWith('/') || assetPath === '/' ||
+      assetPath.includes('\0')) return null;
+  const cleanPath = assetPath.replace(/^\/+/, '');
+  if (isSensitivePath(cleanPath)) return null;
+
+  const ext = path.extname(cleanPath.toLowerCase());
+  if (!PROTECTED_ASSET_EXTENSIONS.has(ext)) {
+    if (ext) return null;
+    // Kiterjesztés nélküli helyi fájl is védett asset, ha tényleg létezik.
+    try {
+      const fullPath = path.join(__dirname, 'public', cleanPath);
+      if (!fs.statSync(fullPath).isFile()) return null;
+    } catch {
+      return null;
+    }
+  }
+  return { assetPath, cleanPath, query, hash };
+}
+
+function signLocalAssetUrl(rawUrl, baseDir, bindingId, host = '') {
+  const resolved = resolveLocalAssetUrl(rawUrl, baseDir, host);
+  if (!resolved || !bindingId) return null;
+  return signedAssetUrl(
+    resolved.assetPath, bindingId, resolved.query, resolved.hash);
+}
+
+function rewriteCssAssetUrls(css, baseDir, bindingId, host = '') {
+  return String(css).replace(
+    /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*?))\s*\)/gi,
+    (match, doubleQuoted, singleQuoted, unquoted) => {
+      const raw = (doubleQuoted ?? singleQuoted ?? unquoted ?? '').trim();
+      const signed = signLocalAssetUrl(raw, baseDir, bindingId, host);
+      return signed ? `url("${signed}")` : match;
+    });
+}
+
+function rewriteHtmlAssets(html, baseDir, bindingId, host = '') {
+  let out = String(html).replace(
+    /\b(src|href|poster|data-src|background)\s*=\s*(["'])(.*?)\2/gi,
+    (match, attr, quote, raw) => {
+      const signed = signLocalAssetUrl(raw, baseDir, bindingId, host);
+      return signed ? `${attr}=${quote}${signed}${quote}` : match;
+    });
+  out = out.replace(/\bsrcset\s*=\s*(["'])(.*?)\1/gi,
+    (match, quote, value) => {
+      const rewritten = value.split(',').map(candidate => {
+        const parts = candidate.trim().split(/\s+/);
+        if (!parts[0]) return candidate;
+        const signed = signLocalAssetUrl(parts[0], baseDir, bindingId, host);
+        if (!signed) return candidate;
+        parts[0] = signed;
+        return parts.join(' ');
+      }).join(', ');
+      return `srcset=${quote}${rewritten}${quote}`;
+    });
+  out = out.replace(/<style\b[^>]*>([\s\S]*?)<\/style>/gi,
+    (match, css) => match.replace(css,
+      rewriteCssAssetUrls(css, baseDir, bindingId, host)));
+  out = out.replace(/\bstyle\s*=\s*(["'])(.*?)\1/gi,
+    (match, quote, css) =>
+      `style=${quote}${rewriteCssAssetUrls(css, baseDir, bindingId, host)}${quote}`);
+  return out;
+}
+
+function verifyAssetToken(req, cleanPath) {
+  const bindingId = assetSessionId(req);
+  const token = req.query && typeof req.query.st === 'string'
+    ? req.query.st : '';
+  if (!bindingId || !token) return false;
+  const parts = token.split('.');
+  if (parts.length !== 3 || parts[0] !== 'v1') return false;
+  const expiresAt = Number(parts[1]);
+  const now = Date.now();
+  if (!Number.isFinite(expiresAt) || expiresAt <= now ||
+      expiresAt > now + ASSET_TOKEN_TTL_MS + 2 * 60 * 1000) return false;
+  const expected = createAssetToken('/' + cleanPath, bindingId, expiresAt);
+  const givenBuffer = Buffer.from(token);
+  const expectedBuffer = Buffer.from(expected);
+  return givenBuffer.length === expectedBuffer.length &&
+    crypto.timingSafeEqual(givenBuffer, expectedBuffer);
+}
+
+function assetTokenRemainingSeconds(req) {
+  const token = req.query && typeof req.query.st === 'string'
+    ? req.query.st : '';
+  const expiresAt = Number(token.split('.')[1]);
+  if (!Number.isFinite(expiresAt)) return 0;
+  return Math.max(0, Math.floor((expiresAt - Date.now()) / 1000));
+}
+
+function minifyCss(css) {
+  const source = String(css);
+  let withoutComments = '';
+  let quote = null;
+  let escaped = false;
+  for (let i = 0; i < source.length; i++) {
+    const ch = source[i];
+    const next = source[i + 1] || '';
+    if (quote) {
+      withoutComments += ch;
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      withoutComments += ch;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      const end = source.indexOf('*/', i + 2);
+      i = end === -1 ? source.length : end + 1;
+      withoutComments += ' ';
+      continue;
+    }
+    withoutComments += ch;
+  }
+
+  let out = '';
+  quote = null;
+  escaped = false;
+  let pendingSpace = false;
+  for (const ch of withoutComments) {
+    if (quote) {
+      out += ch;
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      if (pendingSpace && out && !'{};,>'.includes(out[out.length - 1])) {
+        out += ' ';
+      }
+      pendingSpace = false;
+      quote = ch;
+      out += ch;
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      pendingSpace = true;
+      continue;
+    }
+    if (pendingSpace && out && !'{};,>'.includes(out[out.length - 1]) &&
+        !'{};,>'.includes(ch)) {
+      out += ' ';
+    }
+    pendingSpace = false;
+    out += ch;
+  }
+  return out.replace(/;}/g, '}').trim();
+}
+
+// Kiszolgált JS kódolt formában: a repo forrása olvasható marad, a
+// böngészőbe viszont XOR + base64 csomag megy, amit egy kis betöltő
+// futtat. Ez nem titkosítás a szó szoros értelmében (a böngészőnek
+// futtatnia kell), de a kód nem olvasható/másolható közvetlenül.
+function protectJavaScript(code) {
+  const source = String(code);
+  if (/(^|\n)\s*(import|export)\s/.test(source)) return source;
+  const bytes = Buffer.from(source, 'utf8');
+  const key = crypto.createHash('sha256').update(bytes).digest()
+    .subarray(0, 16);
+  const encoded = Buffer.alloc(bytes.length);
+  for (let i = 0; i < bytes.length; i++) {
+    encoded[i] = bytes[i] ^ key[i % key.length];
+  }
+  const base64 = encoded.toString('base64');
+  const chunks = [];
+  for (let i = 0; i < base64.length; i += 120) {
+    chunks.push(JSON.stringify(base64.slice(i, i + 120)));
+  }
+  return '/* SZABY védett kód */(function(){var _d=[' + chunks.join(',') +
+    '].join(""),_k=[' + [...key].join(',') +
+    '],_b=atob(_d),_u=new Uint8Array(_b.length);' +
+    'for(var _i=0;_i<_b.length;_i++)_u[_i]=_b.charCodeAt(_i)^_k[_i%_k.length];' +
+    '(0,eval)(new TextDecoder("utf-8").decode(_u));})();';
+}
+
+const FILE_PROTECTION_STYLE = [
+  'body{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}',
+  'input,textarea,select,[contenteditable="true"]{-webkit-user-select:text;user-select:text}',
+  'img,video{-webkit-user-drag:none;user-drag:none}',
+  '.szaby-watermark{position:absolute;overflow:hidden;pointer-events:none;z-index:90}',
+  '.szaby-watermark>div{position:absolute;left:-30%;top:-30%;width:160%;height:160%;' +
+    'transform:rotate(-24deg);display:flex;flex-wrap:wrap;align-content:space-around;' +
+    'justify-content:center;text-align:center;color:rgba(255,255,255,.16);' +
+    'font-family:Arial,sans-serif;font-weight:700;letter-spacing:.18em;' +
+    'line-height:2.4;text-shadow:0 1px 3px rgba(0,0,0,.45);word-spacing:1.2em}'
+].join('');
+
+const FILE_PROTECTION_SCRIPT = [
+  '(function(){',
+  'if(window.__szabyFileProtection)return;window.__szabyFileProtection=true;',
+  'var assetRe=/\\.(?:js|mjs|css|png|jpe?g|gif|webp|svg|bmp|avif|mp3|wav|ogg|m4a|flac|mp4|webm|mov|m4v|woff2?|ttf|otf|eot|json|xml|txt|pdf|wasm)$/i;',
+  'var overlays=new Map(),pending=new Set(),scanTimer=null;',
+  'function localAsset(raw){try{var u=new URL(raw,location.href);' +
+    'if(u.origin!==location.origin||!assetRe.test(u.pathname))return null;return u;}catch(e){return null;}}',
+  'function tokenExpiry(u){var t=u.searchParams.get("st")||"";var exp=Number(t.split(".")[1]);return isFinite(exp)?exp:0;}',
+  'function needsToken(raw,refresh){var u=localAsset(raw);if(!u)return false;' +
+    'var exp=tokenExpiry(u);return !exp||(refresh&&exp-Date.now()<5*60*1000);}',
+  'function requestTokens(paths){var wanted=paths.filter(function(p){return !pending.has(p);});' +
+    'if(!wanted.length)return Promise.resolve({});wanted.forEach(function(p){pending.add(p);});' +
+    'return fetch("/api/asset-token",{method:"POST",credentials:"same-origin",' +
+    'headers:{"Content-Type":"application/json","X-Szaby-Asset-Protection":"1"},' +
+    'body:JSON.stringify({paths:wanted})}).then(function(r){return r.ok?r.json():{urls:{}};})' +
+    '.then(function(d){return d.urls||{};}).catch(function(){return {};})' +
+    '.then(function(urls){wanted.forEach(function(p){pending.delete(p);});return urls;});}',
+  'function setMediaSrc(el,url){var media=el.tagName==="SOURCE"?el.parentElement:el;' +
+    'var wasPaused=true,time=0,rate=1,volume=1,muted=false;' +
+    'if(media&&(media.tagName==="VIDEO"||media.tagName==="AUDIO")){' +
+    'wasPaused=media.paused;time=media.currentTime||0;rate=media.playbackRate||1;' +
+    'volume=media.volume;muted=media.muted;}' +
+    'el.src=url;' +
+    'if(media&&(media.tagName==="VIDEO"||media.tagName==="AUDIO")){' +
+    'try{media.load();}catch(e){}' +
+    'var restore=function(){try{if(time>0)media.currentTime=time;media.playbackRate=rate;' +
+    'media.volume=volume;media.muted=muted;if(!wasPaused)media.play().catch(function(){});}catch(e){}};' +
+    'if(media.readyState>=1)restore();else media.addEventListener("loadedmetadata",restore,{once:true});}}',
+  'function applySigned(el,attr,url){if(el.tagName==="VIDEO"||el.tagName==="AUDIO"||el.tagName==="SOURCE")setMediaSrc(el,url);' +
+    'else el.setAttribute(attr,url);}',
+  'function signElements(items){var paths=[];items.forEach(function(item){' +
+    'var u=localAsset(item.raw);if(u&&paths.indexOf(u.pathname)===-1)paths.push(u.pathname);});' +
+    'if(!paths.length)return;requestTokens(paths).then(function(urls){items.forEach(function(item){' +
+    'var u=localAsset(item.raw);if(!u||!urls[u.pathname])return;' +
+    'if(item.el.tagName==="SCRIPT"){if(item.el.dataset.szabyProtectionHandled)return;' +
+    'item.el.dataset.szabyProtectionHandled="1";var clone=document.createElement("script");' +
+    'Array.prototype.forEach.call(item.el.attributes,function(a){' +
+    'if(a.name!=="src"&&a.name!=="integrity")clone.setAttribute(a.name,a.value);});' +
+    'clone.async=false;clone.src=urls[u.pathname];' +
+    'if(item.el.parentNode)item.el.parentNode.insertBefore(clone,item.el.nextSibling);' +
+    'item.el.remove();return;}' +
+    'applySigned(item.el,item.attr,urls[u.pathname]);});});}',
+  'function scan(refresh){var items=[];' +
+    'document.querySelectorAll("img[src],video[src],audio[src],source[src],link[href],script[src]")' +
+    '.forEach(function(el){var attr=el.tagName==="LINK"?"href":"src";var raw=el.getAttribute(attr);' +
+    'if(!raw||!localAsset(raw))return;' +
+    'var signedRefresh=refresh&&el.tagName!=="SCRIPT"&&el.tagName!=="LINK";' +
+    'if(needsToken(raw,signedRefresh))items.push({el:el,attr:attr,raw:raw});});' +
+    'document.querySelectorAll("img[srcset],source[srcset]").forEach(function(el){' +
+    'var value=el.getAttribute("srcset")||"";var first=value.split(",")[0].trim().split(/\\s+/)[0];' +
+    'if(first&&needsToken(first,refresh))items.push({el:el,attr:"srcset",raw:first,srcset:value});});' +
+    'var normal=items.filter(function(i){return i.attr!=="srcset";});signElements(normal);' +
+    'items.filter(function(i){return i.attr==="srcset";}).forEach(function(item){' +
+    'var candidates=item.srcset.split(",").map(function(c){return c.trim().split(/\\s+/);});' +
+    'var paths=candidates.map(function(p){var u=localAsset(p[0]);return u?u.pathname:null;}).filter(Boolean);' +
+    'requestTokens(paths).then(function(urls){var changed=false;' +
+    'var value=candidates.map(function(p){var u=localAsset(p[0]);' +
+    'if(u&&urls[u.pathname]){p[0]=urls[u.pathname];changed=true;}return p.join(" ");}).join(", ");' +
+    'if(changed)item.el.setAttribute("srcset",value);});});' +
+    'protectMedia();}',
+  'function scheduleScan(){if(scanTimer)return;scanTimer=setTimeout(function(){scanTimer=null;scan(false);},60);}',
+  'function watermarkFor(el){var overlay=overlays.get(el);' +
+    'if(!overlay){overlay=document.createElement("div");overlay.className="szaby-watermark";' +
+    'overlay.setAttribute("aria-hidden","true");var inner=document.createElement("div");' +
+    'inner.textContent=new Array(90).join("SZABY \\u2022 ");overlay.appendChild(inner);' +
+    'document.body.appendChild(overlay);overlays.set(el,overlay);' +
+    'if(window.ResizeObserver)new ResizeObserver(syncWatermarks).observe(el);}' +
+    'return overlay;}',
+  'function syncWatermark(el){if(!document.body)return;var rect=el.getBoundingClientRect();' +
+    'var style=getComputedStyle(el);var overlay=overlays.get(el);' +
+    'if(rect.width<32||rect.height<32||style.display==="none"||style.visibility==="hidden"){' +
+    'if(overlay)overlay.style.display="none";return;}' +
+    'overlay=watermarkFor(el);overlay.style.display="block";' +
+    'overlay.style.left=(rect.left+window.scrollX)+"px";' +
+    'overlay.style.top=(rect.top+window.scrollY)+"px";' +
+    'overlay.style.width=rect.width+"px";overlay.style.height=rect.height+"px";' +
+    'overlay.style.borderRadius=style.borderRadius;' +
+    'overlay.style.zIndex=el.closest("#downloadModal,.modal,[role=dialog]")?"1001":"90";' +
+    'var inner=overlay.firstChild;inner.style.fontSize=Math.max(10,Math.min(28,rect.width/6))+"px";}',
+  'function syncWatermarks(){if(!document.body)return;' +
+    'document.querySelectorAll("img,video").forEach(syncWatermark);' +
+    'overlays.forEach(function(overlay,el){if(!el.isConnected){overlay.remove();overlays.delete(el);}});}',
+  'function protectMedia(){document.querySelectorAll("img,video,audio").forEach(function(el){' +
+    'el.setAttribute("draggable","false");' +
+    'if(el.tagName==="VIDEO"||el.tagName==="AUDIO"){' +
+    'try{el.controlsList.add("nodownload");}catch(e){}' +
+    'if(el.tagName==="VIDEO")el.disablePictureInPicture=true;}' +
+    'if(el.tagName==="IMG"||el.tagName==="VIDEO"){' +
+    'el.addEventListener("load",syncWatermarks);el.addEventListener("loadedmetadata",syncWatermarks);}});' +
+    'syncWatermarks();}',
+  'document.addEventListener("contextmenu",function(e){' +
+    'if(e.target.closest&&e.target.closest("img,video,canvas"))e.preventDefault();},true);',
+  'document.addEventListener("dragstart",function(e){' +
+    'if(e.target.closest&&e.target.closest("img,video,audio,a"))e.preventDefault();},true);',
+  'document.addEventListener("selectstart",function(e){' +
+    'if(!(e.target.closest&&e.target.closest("input,textarea,select,[contenteditable=true]")))e.preventDefault();},true);',
+  'document.addEventListener("keydown",function(e){var key=(e.key||"").toLowerCase();' +
+    'if((e.ctrlKey||e.metaKey)&&(key==="s"||key==="p"||key==="u"))e.preventDefault();},true);',
+  'function start(){scan(false);protectMedia();' +
+    'new MutationObserver(scheduleScan).observe(document.documentElement,' +
+    '{childList:true,subtree:true,attributes:true,attributeFilter:["src","href","poster","srcset"]});' +
+    'setInterval(function(){scan(true);},60000);setInterval(syncWatermarks,1000);}',
+  'if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",start);else start();',
+  'window.__szabySignedAsset=function(path){return requestTokens([path]).then(function(urls){return urls[path]||null;});};',
+  '})();'
+].join('');
+
+function injectFileProtection(html) {
+  const snippet = '<style data-szaby-file-protection>' +
+    FILE_PROTECTION_STYLE + '</style>' +
+    '<script data-szaby-file-protection>' + FILE_PROTECTION_SCRIPT +
+    '</script>';
+  if (/<\/head>/i.test(html)) {
+    return html.replace(/<\/head>/i, snippet + '</head>');
+  }
+  return snippet + html;
+}
+
+// Token kérése dinamikusan betöltött fájlokhoz és lejárat előtti
+// frissítéshez. Csak saját oldalról, session cookie-val működik, és
+// minden token ugyanahhoz a sessionhöz kötött, rövid életű.
+app.post('/api/asset-token', express.json({ limit: '16kb' }), (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  if (!assetRequestAllowed(req)) {
+    return res.status(403).json({ error: 'ACCESS_DENIED' });
+  }
+  const bindingId = assetSessionId(req, res, true);
+  const requested = req.body && Array.isArray(req.body.paths)
+    ? req.body.paths.slice(0, 50) : [];
+  const urls = {};
+  for (const rawPath of requested) {
+    const resolved = resolveLocalAssetUrl(rawPath, '/', req.get('host'));
+    if (!resolved) continue;
+    const fullPath = path.join(__dirname, 'public', resolved.cleanPath);
+    try {
+      if (!fs.statSync(fullPath).isFile()) continue;
+    } catch {
+      continue;
+    }
+    urls[resolved.assetPath] = signedAssetUrl(
+      resolved.assetPath, bindingId, resolved.query, resolved.hash);
+  }
+  return res.json({ urls, expiresAt: assetTokenExpiry() });
+});
+
+function htmlFileForRequest(req) {
+  const publicDir = path.join(__dirname, 'public');
+  if (req.path === '/') {
+    return { filePath: path.join(publicDir, 'szaby', 'index.html'),
+      baseDir: '/szaby/' };
+  }
+  let cleanPath;
+  try {
+    cleanPath = decodeURIComponent(req.path).replace(/^\/+/, '');
+  } catch {
+    return null;
+  }
+  const lowerPath = cleanPath.toLowerCase();
+  if (lowerPath === 'admin.html' || lowerPath.startsWith('banned-')) {
+    return null;
+  }
+  if (lowerPath.endsWith('.html')) {
+    const filePath = path.join(publicDir, cleanPath);
+    if (!filePath.startsWith(publicDir + path.sep)) return null;
+    return { filePath, baseDir: '/' + path.posix.dirname(cleanPath) + '/' };
+  }
+  if (!path.extname(cleanPath)) {
+    const filePath = path.join(publicDir, cleanPath, 'index.html');
+    if (!filePath.startsWith(publicDir + path.sep)) return null;
+    return { filePath, baseDir: '/' + cleanPath.replace(/\/+$/, '') + '/' };
+  }
+  return null;
+}
+
+// HTML kiszolgálása aláírt asset URL-ekkel, vízjellel és kliens
+// fájlvédelemmel. A VPN/tiltás/naplózás middleware már lefutott.
+app.use((req, res, next) => {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+  const htmlFile = htmlFileForRequest(req);
+  if (!htmlFile || !fs.existsSync(htmlFile.filePath)) return next();
+  let html;
+  try {
+    html = fs.readFileSync(htmlFile.filePath, 'utf8');
+  } catch {
+    return next();
+  }
+  const bindingId = assetSessionId(req, res, true);
+  const rewritten = injectFileProtection(rewriteHtmlAssets(
+    html, htmlFile.baseDir, bindingId, req.get('host')));
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+  if (req.method === 'HEAD') return res.end();
+  return res.send(rewritten);
+});
+
+function serveTransformedAsset(req, res, cleanPath, ext, bindingId) {
+  const filePath = path.join(__dirname, 'public', cleanPath);
+  let stat;
+  try {
+    stat = fs.statSync(filePath);
+    if (!stat.isFile()) return false;
+  } catch {
+    return false;
+  }
+  const tokenExpiresAt = Number(String(req.query.st || '').split('.')[1]) || 0;
+  const cacheKey = ext === '.css'
+    ? `${cleanPath}|${bindingId}|${tokenExpiresAt}`
+    : `${cleanPath}|${bindingId}`;
+  let cached = transformedAssetCache.get(cacheKey);
+  if (!cached || cached.mtimeMs !== stat.mtimeMs || cached.size !== stat.size) {
+    const source = fs.readFileSync(filePath, 'utf8');
+    let body;
+    if (ext === '.css') {
+      const baseDir = '/' + path.posix.dirname(cleanPath) + '/';
+      body = minifyCss(rewriteCssAssetUrls(
+        source, baseDir, bindingId, req.get('host')));
+    } else {
+      body = protectJavaScript(source);
+    }
+    const etag = '"' + crypto.createHash('sha256').update(body)
+      .digest('hex').slice(0, 32) + '"';
+    cached = { mtimeMs: stat.mtimeMs, size: stat.size, body, etag };
+    transformedAssetCache.set(cacheKey, cached);
+    if (transformedAssetCache.size > 200) {
+      transformedAssetCache.delete(transformedAssetCache.keys().next().value);
+    }
+  }
+  res.setHeader('Content-Type', ext === '.css'
+    ? 'text/css; charset=utf-8' : 'application/javascript; charset=utf-8');
+  res.setHeader('ETag', cached.etag);
+  res.setHeader('Cache-Control',
+    `private, max-age=${assetTokenRemainingSeconds(req)}`);
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+  res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+  if (req.headers['if-none-match'] === cached.etag) {
+    res.status(304).end();
+    return true;
+  }
+  if (req.method === 'HEAD') {
+    res.setHeader('Content-Length', Buffer.byteLength(cached.body));
+    res.end();
+    return true;
+  }
+  res.send(cached.body);
+  return true;
+}
+
 app.use((req, res, next) => {
   if (req.method !== 'GET' && req.method !== 'HEAD') return next();
   let cleanPath;
@@ -4256,8 +4810,20 @@ app.use((req, res, next) => {
   if (!assetRequestAllowed(req)) {
     return res.status(403).send('403 Forbidden');
   }
+  // Aláírt, lejáró, sessionhöz kötött token kötelező minden védett
+  // fájlhoz: token nélkül, lejárt tokennel vagy másik session
+  // tokenjével tiltott a letöltés.
+  if (!verifyAssetToken(req, cleanPath)) {
+    return res.status(403).send('403 Forbidden');
+  }
   res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
   res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+  // JS kódolt, CSS minifikált és aláírt belső hivatkozásokkal megy ki.
+  if (ext === '.js' || ext === '.mjs' || ext === '.css') {
+    if (serveTransformedAsset(
+      req, res, cleanPath, ext, assetSessionId(req))) return;
+    return res.status(404).send('404 Not Found');
+  }
   next();
 });
 
@@ -4271,8 +4837,10 @@ app.use(express.static(path.join(__dirname, 'public'), {
     if (filePath.endsWith('.html')) {
       res.setHeader('Cache-Control', 'no-cache');
     } else {
-      // Védett fájlok ne kerüljenek megosztott gyorsítótárba.
-      res.setHeader('Cache-Control', 'private, max-age=86400');
+      // Védett fájlok ne kerüljenek megosztott gyorsítótárba, és csak
+      // az aláírt link élettartamáig maradjanak böngésző cache-ben.
+      const remaining = res.req ? assetTokenRemainingSeconds(res.req) : 0;
+      res.setHeader('Cache-Control', `private, max-age=${remaining}`);
       res.setHeader('X-Robots-Tag', 'noindex, nofollow');
     }
     // A heartbeat a védelem része: régi, eszközazonosítót még nem küldő
@@ -4373,6 +4941,9 @@ module.exports = {
   _clearDeviceBansForTest() { bannedDevices.clear(); learnedDeviceProfiles.clear(); },
   _clearAssetRateForTest() { assetRateState.clear(); },
   assetRequestAllowed, isSensitivePath,
+  ASSET_TOKEN_TTL_MS, createAssetToken, signedAssetUrl,
+  resolveLocalAssetUrl, rewriteHtmlAssets, rewriteCssAssetUrls,
+  verifyAssetToken, minifyCss, protectJavaScript, injectFileProtection,
   _clearBansForTest() {
     bannedIPs.clear(); bannedDevices.clear(); visitorSessions.clear();
     deviceInfoCache.clear(); vpnNotifiedIps.clear();

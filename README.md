@@ -88,6 +88,8 @@ A régi, előtag nélküli nevek visszafelé kompatibilisen továbbra is működ
 | `ALLOWED_VPN_IPS` | VPN-ről is beengedett IP-k vesszővel |
 | `IP_CACHE_HOURS` | Geo/VPN gyorsítótár órában (alap: 24) |
 | `LOG_EVERY_VISIT` | Napló minden látogatásnál (alap: true) |
+| `GEO_LOG_TIMEOUT_MS` | A látogató napló legfeljebb ennyi ms-t vár a geo/VPN lekérdezésre (alap: 15000); lassú proxyknál geo adat nélkül megy ki időben |
+| `PROXY_MAX_MS` | Csak ennél gyorsabb, letesztelt proxyk maradnak a készletben (alap: 2000 ms), sebesség szerint rendezve |
 | `PROXY_REFRESH_HOURS` | Automatikus proxy frissítés órában (alap: 6) |
 | `DISABLE_AUTO_PROXY` | `true` esetén csak a kézi `proxies.txt` használata |
 | `ALLOW_DIRECT_GEO` | Alapból `true`: ha egy proxy sem működik, végső esetben direkt geo lekérés. `false` esetén soha nem kérdez proxy nélkül, inkább geo adat nélkül naplóz |

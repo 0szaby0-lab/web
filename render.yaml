@@ -6,25 +6,25 @@ services:
     buildCommand: npm install
     startCommand: node server.js
     envVars:
-      - key: MAIN_WEBHOOK
+      - key: A_MAIN_WEBHOOK
         sync: false
-      - key: ALERT_WEBHOOK
+      - key: B_VPN_WEBHOOK
         sync: false
-      - key: REPORT_WEBHOOK
+      - key: C_BAN_WEBHOOK
         sync: false
-      - key: PROXY_WEBHOOK
+      - key: D_ALERT_WEBHOOK
         sync: false
-      - key: VPN_WEBHOOK
+      - key: E_REPORT_WEBHOOK
         sync: false
-      - key: BAN_WEBHOOK
+      - key: F_PROXY_WEBHOOK
         sync: false
-      - key: PROXYCHECK_API_KEY
+      - key: G_ADMIN_PASSWORD
         sync: false
-      - key: ADMIN_PASSWORD
+      - key: H_MY_IP
+        sync: false
+      - key: I_PROXYCHECK_API_KEY
         sync: false
       - key: COUNTER_API_URL
-        sync: false
-      - key: MY_IP
         sync: false
       - key: ALLOWED_VPN_IPS
         sync: false

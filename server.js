@@ -21,16 +21,20 @@ app.disable('x-powered-by');
 // KONFIGURÁCIÓ (környezeti változók)
 // ==========================================
 const PORT = process.env.PORT || 3000;
-const MAIN_WEBHOOK = process.env.MAIN_WEBHOOK;
-const ALERT_WEBHOOK = process.env.ALERT_WEBHOOK;
-const REPORT_WEBHOOK = process.env.REPORT_WEBHOOK;
-const PROXY_WEBHOOK = process.env.PROXY_WEBHOOK || process.env.ALERT_WEBHOOK;
+// A fontos env változók betű-előtagot kaptak (A_, B_, C_ ...), hogy a Render
+// Environment oldalán ábécérendben is a kívánt sorrendben jelenjenek meg:
+// látogató, VPN, tiltás, riasztás, támadás, proxy, admin, saját IP, kulcs.
+// A régi, előtag nélküli nevek visszafelé kompatibilisen továbbra is működnek.
+const MAIN_WEBHOOK = process.env.A_MAIN_WEBHOOK || process.env.MAIN_WEBHOOK;
+const ALERT_WEBHOOK = process.env.D_ALERT_WEBHOOK || process.env.ALERT_WEBHOOK;
+const REPORT_WEBHOOK = process.env.E_REPORT_WEBHOOK || process.env.REPORT_WEBHOOK;
+const PROXY_WEBHOOK = process.env.F_PROXY_WEBHOOK || process.env.PROXY_WEBHOOK || ALERT_WEBHOOK;
 // Külön szoba a VPN naplónak és a tiltásoknak (opcionális).
 // Ha üresek, a korábbi helyre megy minden: VPN -> ALERT, tiltás -> REPORT/ALERT.
-const VPN_WEBHOOK = process.env.VPN_WEBHOOK || ALERT_WEBHOOK;
-const BAN_WEBHOOK = process.env.BAN_WEBHOOK || REPORT_WEBHOOK || ALERT_WEBHOOK;
-const PROXYCHECK_API_KEY = process.env.PROXYCHECK_API_KEY;
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD;
+const VPN_WEBHOOK = process.env.B_VPN_WEBHOOK || process.env.VPN_WEBHOOK || ALERT_WEBHOOK;
+const BAN_WEBHOOK = process.env.C_BAN_WEBHOOK || process.env.BAN_WEBHOOK || REPORT_WEBHOOK || ALERT_WEBHOOK;
+const PROXYCHECK_API_KEY = process.env.I_PROXYCHECK_API_KEY || process.env.PROXYCHECK_API_KEY;
+const ADMIN_PASSWORD = process.env.G_ADMIN_PASSWORD || process.env.ADMIN_PASSWORD;
 const COUNTER_API_URL = process.env.COUNTER_API_URL;
 const TRUST_CLOUDFLARE = process.env.TRUST_CLOUDFLARE === 'true';
 const IP_CACHE_MS = (parseFloat(process.env.IP_CACHE_HOURS || '24') || 24) * 60 * 60 * 1000;
@@ -53,11 +57,11 @@ const EGYEDI_UZENET = '>>> **SZABY RENDSZER AKTÍV!** Új látogató a rendszere
 // Induláskori env ellenőrzés: figyelmeztetünk, de elindulunk hiányzó értékekkel is.
 function checkEnv() {
   const missing = [];
-  if (!MAIN_WEBHOOK) missing.push('MAIN_WEBHOOK (látogató naplózás kikapcsolva)');
-  if (!ALERT_WEBHOOK) missing.push('ALERT_WEBHOOK (riasztások kikapcsolva)');
-  if (!REPORT_WEBHOOK) missing.push('REPORT_WEBHOOK (támadás napló az ALERT-re megy)');
-  if (!PROXYCHECK_API_KEY) missing.push('PROXYCHECK_API_KEY (VPN ellenőrzés 100/nap limittel megy)');
-  if (!ADMIN_PASSWORD) missing.push('ADMIN_PASSWORD (admin felület LETILTVA)');
+  if (!MAIN_WEBHOOK) missing.push('A_MAIN_WEBHOOK (látogató naplózás kikapcsolva)');
+  if (!ALERT_WEBHOOK) missing.push('D_ALERT_WEBHOOK (riasztások kikapcsolva)');
+  if (!REPORT_WEBHOOK) missing.push('E_REPORT_WEBHOOK (támadás napló a D_ALERT_WEBHOOK-ra megy)');
+  if (!PROXYCHECK_API_KEY) missing.push('I_PROXYCHECK_API_KEY (VPN ellenőrzés 100/nap limittel megy)');
+  if (!ADMIN_PASSWORD) missing.push('G_ADMIN_PASSWORD (admin felület LETILTVA)');
   if (missing.length) {
     console.warn('⚠️ Hiányzó környezeti változók:\n  - ' + missing.join('\n  - '));
   } else {
@@ -96,7 +100,7 @@ function isPrivateIp(ip) {
 
 const WHITELISTED_IPS = (process.env.ALLOWED_VPN_IPS || '')
   .split(',').map(s => normalizeIp(s)).filter(Boolean);
-const MY_IPS = (process.env.MY_IP || '')
+const MY_IPS = (process.env.H_MY_IP || process.env.MY_IP || '')
   .split(',').map(s => normalizeIp(s)).filter(Boolean);
 
 async function postWebhook(url, payload) {
@@ -108,7 +112,7 @@ async function postWebhook(url, payload) {
   }
 }
 
-// Tiltási esemény naplózása külön szobába (BAN_WEBHOOK).
+// Tiltási esemény naplózása külön szobába (C_BAN_WEBHOOK).
 // Geo adatot csak gyorsítótárból veszünk, hogy ne égessük az API limitet.
 async function notifyBan({ ip, action = 'ban', reason, duration, geo, page, extra }) {
   if (!ip) return;
@@ -785,7 +789,7 @@ const ADMIN_LOCK_MS = 15 * 60 * 1000;
 
 function adminAuth(req, res) {
   if (!ADMIN_PASSWORD) {
-    res.status(503).send('Az admin felület le van tiltva (ADMIN_PASSWORD nincs beállítva).');
+    res.status(503).send('Az admin felület le van tiltva (G_ADMIN_PASSWORD nincs beállítva).');
     return false;
   }
   const ip = getClientIp(req);
@@ -814,7 +818,7 @@ function adminAuth(req, res) {
 
 app.get('/admin', (req, res) => {
   if (!ADMIN_PASSWORD) {
-    return res.status(503).send('Az admin felület le van tiltva (ADMIN_PASSWORD nincs beállítva).');
+    return res.status(503).send('Az admin felület le van tiltva (G_ADMIN_PASSWORD nincs beállítva).');
   }
   res.sendFile(path.join(__dirname, 'public', 'admin.html'));
 });

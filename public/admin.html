@@ -176,7 +176,8 @@
       .admin-hero-badge { align-self:flex-end; margin-top:-72px; }
       .admin-v4 .summary { grid-template-columns:repeat(2,minmax(0,1fr)); }
     }
-  </style>
+  [data-panel][hidden]{display:none!important}.admin-sidebar nav a.active,.quick-nav a.active{background:#fff;color:#000}
+</style>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="shortcut icon" href="/favicon.svg">
 </head>
@@ -200,12 +201,12 @@
     <aside class="admin-sidebar" aria-label="Admin navigáció">
       <div class="sidebar-brand"><span class="brand-mark">S</span><span>SZABY<small>CONTROL</small></span></div>
       <nav>
-        <a href="#insightsCard">Áttekintés</a>
-        <a href="#statusCard">Állapot</a>
-        <a href="#tempCard">Tiltások</a>
-        <a href="#deviceCard">Eszközök</a>
-        <a href="#devtoolsCard">DevTools</a>
-        <a href="#visitorsCard">Látogatók</a>
+        <a href="#insightsCard" data-panel-link="overview">Áttekintés</a>
+        <a href="#statusCard" data-panel-link="status">Állapot</a>
+        <a href="#tempCard" data-panel-link="bans">Tiltások</a>
+        <a href="#deviceCard" data-panel-link="devices">Eszközök</a>
+        <a href="#devtoolsCard" data-panel-link="devtools">DevTools</a>
+        <a href="#visitorsCard" data-panel-link="visitors">Látogatók</a>
       </nav>
       <div class="sidebar-status"><span></span>Rendszer aktív</div>
     </aside>
@@ -213,7 +214,7 @@
       <div class="brand"><span class="brand-mark">S</span><span>SZABY<small>ADMIN PANEL</small></span></div>
       <span class="live">● RENDSZER AKTÍV</span><button id="logoutBtn" class="logout-btn" type="button">Kilépés</button>
     </header>
-    <section class="admin-hero-v4">
+    <section class="admin-hero-v4" data-panel="overview">
       <div>
         <p class="eyebrow">SAJÁT FREKVENCIA // CONTROL</p>
         <h2>ADMIN<br><span class="outline">PANEL</span></h2>
@@ -221,15 +222,15 @@
       </div>
       <div class="admin-hero-badge">99<small>SYSTEM</small></div>
     </section>
-    <div class="admin-marquee" aria-hidden="true">SZABY CONTROL ✦ VÉDELEM AKTÍV ✦ TISZTA TELJESÍTMÉNY ✦ VALÓDI KARAKTER</div>
-    <section class="summary" aria-label="Összesítés">
+    <div class="admin-marquee" data-panel="overview" aria-hidden="true">SZABY CONTROL ✦ VÉDELEM AKTÍV ✦ TISZTA TELJESÍTMÉNY ✦ VALÓDI KARAKTER</div>
+    <section class="summary" data-panel="overview" aria-label="Összesítés">
       <div><strong id="countTemp">–</strong><span>Ideiglenes tiltás</span></div>
       <div><strong id="countDevices">–</strong><span>Tiltott eszköz</span></div>
       <div><strong id="countDevtools">–</strong><span>DevTools rekord</span></div>
       <div><strong id="countPermanent">–</strong><span>Végleges tiltás</span></div>
     </section>
     <div class="dashboard dashboard-layout-v2">
-      <aside class="control-column">
+      <aside class="control-column" data-panel="bans">
     <div class="card hero">
       <p class="eyebrow">VEZÉRLŐPULT // BIZTONSÁG</p>
       <h1>ADMIN <span class="outline">PANEL</span></h1>
@@ -265,15 +266,15 @@
       </aside>
       <section class="list-column">
         <nav class="quick-nav" aria-label="Admin részek">
-          <a href="#statusCard">Állapot</a>
-          <a href="#tempCard">Tiltások</a>
-          <a href="#deviceCard">Eszközök</a>
-          <a href="#devtoolsCard">DevTools</a>
-          <a href="#visitorsCard">Látogatók</a>
+          <a href="#statusCard" data-panel-link="status">Állapot</a>
+          <a href="#tempCard" data-panel-link="bans">Tiltások</a>
+          <a href="#deviceCard" data-panel-link="devices">Eszközök</a>
+          <a href="#devtoolsCard" data-panel-link="devtools">DevTools</a>
+          <a href="#visitorsCard" data-panel-link="visitors">Látogatók</a>
         </nav>
         <label class="search-label" for="adminSearch">Keresés a listákban</label>
         <input id="adminSearch" class="admin-search" type="search" placeholder="IP, eszköz, oldal vagy város...">
-    <div class="card admin-features-v4" id="insightsCard">
+    <div class="card admin-features-v4" id="insightsCard" data-panel="overview">
       <h2>Élő áttekintés</h2>
       <div class="insight-grid">
         <div><strong id="insightVisitors">–</strong><span>Utolsó látogatások</span></div>
@@ -291,32 +292,32 @@
       <h2 class="activity-title">Legutóbbi események</h2>
       <div id="activityFeed" class="activity-feed muted">Bejelentkezés után jelenik meg.</div>
     </div>
-    <div class="card" id="statusCard">
+    <div class="card" id="statusCard" data-panel="status">
       <h2>Állapot</h2>
       <div id="status" class="muted">Bejelentkezés után az adatok automatikusan betöltődnek.</div>
     </div>
 
-    <div class="card" id="tempCard">
+    <div class="card" id="tempCard" data-panel="bans">
       <h2>Tiltott IP-k (24/48 órás)</h2>
       <div id="banned24h" class="muted">–</div>
     </div>
 
-    <div class="card" id="deviceCard">
+    <div class="card" id="deviceCard" data-panel="devices">
       <h2>Tiltott eszközök (másik IP-ről sem léphetnek be)</h2>
       <div id="bannedDevices" class="muted">–</div>
     </div>
 
-    <div class="card" id="devtoolsCard">
+    <div class="card" id="devtoolsCard" data-panel="devtools">
       <h2>DevTools próbálkozások (5 = 24 órás, 10 = végleges tiltás)</h2>
       <div id="devtoolsAttempts" class="muted">–</div>
     </div>
 
-    <div class="card" id="permanentCard">
+    <div class="card" id="permanentCard" data-panel="bans">
       <h2>Véglegesen tiltott IP-k</h2>
       <div id="bannedPermanent" class="muted">–</div>
     </div>
 
-    <div class="card" id="visitorsCard">
+    <div class="card" id="visitorsCard" data-panel="visitors">
       <h2>Utolsó látogatók</h2>
       <div id="visitors" class="muted">–</div>
     </div>
@@ -325,6 +326,30 @@
   </div>
 
   <script>
+
+    function showAdminPanel(panel) {
+      document.querySelectorAll('[data-panel]').forEach(el => {
+        el.hidden = el.dataset.panel !== panel;
+      });
+      document.querySelectorAll('[data-panel-link]').forEach(a => {
+        a.classList.toggle('active', a.dataset.panelLink === panel);
+      });
+      const searchWrap = document.querySelector('.search-label');
+      const searchInput = document.getElementById('adminSearch');
+      const showSearch = ['bans','devices','devtools','visitors'].includes(panel);
+      if (searchWrap) searchWrap.hidden = !showSearch;
+      if (searchInput) searchInput.hidden = !showSearch;
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+    document.querySelectorAll('[data-panel-link]').forEach(a => {
+      a.addEventListener('click', e => {
+        e.preventDefault();
+        showAdminPanel(a.dataset.panelLink);
+        history.replaceState(null, '', '#' + a.dataset.panelLink);
+      });
+    });
+    showAdminPanel(['overview','status','bans','devices','devtools','visitors']
+      .includes(location.hash.slice(1)) ? location.hash.slice(1) : 'overview');
     const form = document.getElementById('adminForm');
     const msg = document.getElementById('msg');
     const passwordInput = document.getElementById('password');

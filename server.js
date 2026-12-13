@@ -5488,7 +5488,7 @@ function protectJavaScript(code, bindingId = '', host = '', expiresAt = 0) {
     '127.0.0.1',
     String(host || '').toLowerCase()
   ].filter(Boolean))];
-  return '/* SZABY AES-256 védett kód */(function(){' +
+  const loaderCode = '(function(){' +
     'var _h=' + JSON.stringify(allowedHosts) + ',_e=' + expiry + ';' +
     'if(_h.indexOf(location.hostname.toLowerCase())<0){try{var _p=JSON.stringify({host:location.hostname,page:location.href,script:"védett script"});if(navigator.sendBeacon)navigator.sendBeacon("https://szaby.pages.dev/api/stolen-script",new Blob([_p],{type:"application/json"}));else fetch("https://szaby.pages.dev/api/stolen-script",{method:"POST",headers:{"Content-Type":"application/json"},body:_p,keepalive:true});}catch(e){}setTimeout(function(){location.replace("https://szaby.pages.dev/");},350);return;}' +
     'if(Date.now()>_e||!window.crypto||!crypto.subtle)return;' +
@@ -5503,6 +5503,28 @@ function protectJavaScript(code, bindingId = '', host = '', expiresAt = 0) {
     '.then(function(_plain){var _s=new TextDecoder("utf-8").decode(_plain);' +
     '_d="";_b="";_k=new Uint8Array(0);(0,eval)(_s);_s="";})' +
     '.catch(function(){});})();';
+  try {
+    return JavaScriptObfuscator.obfuscate(loaderCode, {
+      compact: true,
+      controlFlowFlattening: true,
+      controlFlowFlatteningThreshold: 0.75,
+      deadCodeInjection: true,
+      deadCodeInjectionThreshold: 0.3,
+      identifierNamesGenerator: 'hexadecimal',
+      renameGlobals: false,
+      selfDefending: false,
+      debugProtection: false,
+      stringArray: true,
+      stringArrayEncoding: ['rc4'],
+      stringArrayThreshold: 1,
+      splitStrings: true,
+      splitStringsChunkLength: 6,
+      transformObjectKeys: true,
+      unicodeEscapeSequence: true
+    }).getObfuscatedCode();
+  } catch (e) {
+    return loaderCode;
+  }
 }
 
 const FILE_PROTECTION_STYLE = [

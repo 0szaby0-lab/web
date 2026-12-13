@@ -92,6 +92,8 @@ img, a {
 /* Kurzor */
 #custom-cursor { display: none; }
 @media (hover: hover) and (pointer: fine) {
+    body, body * { cursor: none !important; }
+    input, textarea, [contenteditable="true"] { cursor: text !important; }
     #custom-cursor {
         position: fixed;
         top: 0; left: 0;

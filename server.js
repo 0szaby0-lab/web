@@ -4836,7 +4836,7 @@ app.post('/api/r-:token', express.json(), asyncHandler(async (req, res) => {
   }
   if (TURNSTILE_SECRET_KEY) {
     const turnstileToken = String((req.body && req.body.turnstileToken) || '');
-    if (!turnstileToken) { console.warn('Turnstile token hiányzik'); return res.status(403).json({ ok: false }); }
+    if (!turnstileToken) { console.warn('Turnstile token hiányzik, hiba=', req.body && req.body.turnstileError, 'betöltve=', req.body && req.body.turnstileLoaded); return res.status(403).json({ ok: false }); }
     try {
       const verify = await axios.post(
         'https://challenges.cloudflare.com/turnstile/v0/siteverify',

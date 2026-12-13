@@ -84,7 +84,7 @@ function reportBadActivity(reason) {
   fetch(reportPath, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ reason: reason, page: window.location.pathname, proof: solveReportProof(reportPath), turnstileToken: window.__szabyTurnstileToken || "" })
+    body: JSON.stringify({ reason: reason, page: window.location.pathname, proof: solveReportProof(reportPath), turnstileToken: window.__szabyTurnstileToken || "", turnstileError: window.__szabyTurnstileError || "", turnstileLoaded: !!window.turnstile })
   }).then(function (response) { return response.json(); }).then(function (data) {
     if (data && data.nextReportPath) reportPath = data.nextReportPath;
     if (window.turnstile && window.__szabyTurnstileWidgetId !== undefined) {

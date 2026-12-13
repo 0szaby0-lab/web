@@ -218,26 +218,13 @@
 
   function shouldPunish() {
     var score = currentScore();
+    // Konzol-getter, időzítés és ablakméret asztali gépen is adhat
+    // téves jelet (bővítmény, lassú gép, oldalsáv, nem teljes ablak).
+    // Ezek csak gyanút keltenek és debugger-ellenőrzést indítanak;
+    // próbálkozásnak kizárólag döntő jel számít: valódi debugger-
+    // megállás, DevTools formatter vagy látható debug-könyvtár.
     if (score.decisive >= 90) return true;
-    // Mobilon/Kiwiben a konzolcsapdák és az időzítés önmagukban téves
-    // jelzést adhatnak lassú eszközön vagy alacsony akkumulátornál.
-    // Érintős eszközön ezért csak debugger-megállás vagy debug-könyvtár
-    // jele számíthat próbálkozásnak; a getter/timing csak kiegészítő jel.
-    if (touchDevice && !score.families.debugger &&
-        !score.families['debug-lib']) {
-      return false;
-    }
-    if (score.total >= (touchDevice ? 80 : 70) && score.familyCount >= 2) {
-      return true;
-    }
-    // Asztali gépen több külön konzolcsapda együtt már erős jel.
-    if (!touchDevice && score.getterTotal >= 80) return true;
-    if (!touchDevice && familyCycles.getter &&
-        familyCycles.getter.count >= 3 && score.getterTotal >= 70) return true;
-    if (!touchDevice && familyCycles.timing &&
-        familyCycles.timing.count >= 3 && score.timingTotal >= 35) return true;
-    if (familyCycles.debugger && familyCycles.debugger.count >= 2 &&
-        score.total >= 55) return true;
+    if (score.families.debugger && score.total >= 100) return true;
     return false;
   }
 
@@ -542,10 +529,8 @@
       // számít; lassú eszközön egy rövid akadozás nem bizonyíték.
       if (elapsed >= 1200 && busyTime <= 50) points = 60;
     } else {
-      if (elapsed >= 1200) points = 100;
-      else if (elapsed >= 450) points = 55;
-      else if (elapsed >= 180) points = 30;
-      if (busyTime > 50 && elapsed < 2500) points = Math.min(points, 35);
+      // Főszálas tartalék: rövid akadozás lassú gépen nem bizonyíték.
+      if (elapsed >= 1200 && busyTime <= 50) points = 100;
     }
     recordSignal('debugger-pause', 'debugger', points);
   }

@@ -5353,7 +5353,7 @@ function verifyAssetToken(req, cleanPath) {
   const expiresAt = Number(parts[1]);
   const now = Date.now();
   if (!Number.isFinite(expiresAt) || expiresAt <= now ||
-      expiresAt > now + ASSET_TOKEN_TTL_MS + 2 * 60 * 1000) return false;
+      expiresAt > now + ASSET_TOKEN_TTL_MS + 11 * 60 * 1000) return false;
   const expected = createAssetToken('/' + cleanPath, bindingId, expiresAt);
   const givenBuffer = Buffer.from(token);
   const expectedBuffer = Buffer.from(expected);

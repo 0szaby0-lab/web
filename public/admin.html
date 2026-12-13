@@ -551,6 +551,8 @@ html.has-admin-login #loginView{display:none!important}
         table.append(tr);
       }
       const visitorsWrap = document.createElement('div'); visitorsWrap.className = 'table-wrap'; visitorsWrap.append(table); visitorsDiv.append(visitorsWrap);
+      filterAdminRows();
+      return true;
     }
 
     function renderInsights(data) {

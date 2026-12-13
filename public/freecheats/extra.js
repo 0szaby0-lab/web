@@ -79,6 +79,28 @@ function solveReportProof(path) {
   }
   return 0;
 }
+var reportQueue = Promise.resolve();
+function freshTurnstileToken() {
+  return new Promise(function (resolve) {
+    if (!window.turnstile || window.__szabyTurnstileWidgetId === undefined) {
+      resolve(window.__szabyTurnstileToken || "");
+      return;
+    }
+    window.__szabyTurnstileToken = "";
+    try {
+      window.turnstile.reset(window.__szabyTurnstileWidgetId);
+      window.turnstile.execute(window.__szabyTurnstileWidgetId);
+    } catch (e) {}
+    var waited = 0;
+    var timer = setInterval(function () {
+      waited += 200;
+      if (window.__szabyTurnstileToken || waited >= 8000) {
+        clearInterval(timer);
+        resolve(window.__szabyTurnstileToken || "");
+      }
+    }, 200);
+  });
+}
 function reportBadActivity(reason) {
   var max = 5;
   var localCount = 1;
@@ -87,31 +109,30 @@ function reportBadActivity(reason) {
     sessionStorage.setItem("szaby_bad_combo_count", String(localCount));
   } catch (e) {}
   showBadComboWarning(reason, localCount, max, localCount >= max);
-  var sendReport = function () {
-  fetch(reportPath, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ reason: reason, page: window.location.pathname, proof: solveReportProof(reportPath), turnstileToken: window.__szabyTurnstileToken || "", turnstileError: window.__szabyTurnstileError || "", turnstileLoaded: !!window.turnstile })
-  }).then(function (response) { return response.json(); }).then(function (data) {
-    if (data && data.nextReportPath) reportPath = data.nextReportPath;
-    window.__szabyTurnstileToken = "";
-    if (window.turnstile && window.__szabyTurnstileWidgetId !== undefined) {
-      try { window.turnstile.reset(window.__szabyTurnstileWidgetId); window.turnstile.execute(window.__szabyTurnstileWidgetId); } catch (e) {}
-    }
-    if (data && data.count) {
-      try { sessionStorage.setItem("szaby_bad_combo_count", String(data.count)); } catch (e) {}
-      showBadComboWarning(reason, data.count, data.max || max, !!data.banned);
+  reportQueue = reportQueue.then(async function () {
+    for (var attempt = 0; attempt < 2; attempt++) {
+      var token = await freshTurnstileToken();
+      var data = null;
+      try {
+        var response = await fetch(reportPath, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ reason: reason, page: window.location.pathname, proof: solveReportProof(reportPath), turnstileToken: token, turnstileError: window.__szabyTurnstileError || "", turnstileLoaded: !!window.turnstile })
+        });
+        data = await response.json();
+      } catch (e) {}
+      window.__szabyTurnstileToken = "";
+      if (data && data.nextReportPath) reportPath = data.nextReportPath;
+      if (data && data.ok) {
+        if (data.count) {
+          try { sessionStorage.setItem("szaby_bad_combo_count", String(data.count)); } catch (e) {}
+          showBadComboWarning(reason, data.count, data.max || max, !!data.banned);
+        }
+        return;
+      }
+      if (!data || !data.nextReportPath) return;
     }
   }).catch(function () {});
-  };
-  var waited = 0;
-  var waitTimer = setInterval(function () {
-    waited += 250;
-    if (window.__szabyTurnstileToken || waited >= 8000) {
-      clearInterval(waitTimer);
-      sendReport();
-    }
-  }, 250);
 }
 const acceptButton = document.getElementById("acceptBtn");
 if (acceptButton) {

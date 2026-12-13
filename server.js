@@ -5437,10 +5437,42 @@ function minifyCss(css) {
 // böngészőbe viszont XOR + base64 csomag megy, amit egy kis betöltő
 // futtat. Ez nem titkosítás a szó szoros értelmében (a böngészőnek
 // futtatnia kell), de a kód nem olvasható/másolható közvetlenül.
+const obfuscationCache = new Map();
+function obfuscateOnce(rawSource) {
+  const hash = crypto.createHash('sha256').update(rawSource).digest('hex');
+  if (obfuscationCache.has(hash)) return obfuscationCache.get(hash);
+  let out = rawSource;
+  try {
+    out = JavaScriptObfuscator.obfuscate(rawSource, {
+      compact: true,
+      controlFlowFlattening: true,
+      controlFlowFlatteningThreshold: 0.75,
+      deadCodeInjection: true,
+      deadCodeInjectionThreshold: 0.4,
+      identifierNamesGenerator: 'hexadecimal',
+      renameGlobals: false,
+      selfDefending: false,
+      debugProtection: false,
+      disableConsoleOutput: false,
+      stringArray: true,
+      stringArrayEncoding: ['rc4'],
+      stringArrayThreshold: 0.75,
+      splitStrings: true,
+      splitStringsChunkLength: 8,
+      transformObjectKeys: false,
+      unicodeEscapeSequence: false
+    }).getObfuscatedCode();
+  } catch (e) {
+    console.error('Script obfuszkálási hiba:', e.message);
+  }
+  if (obfuscationCache.size > 40) obfuscationCache.clear();
+  obfuscationCache.set(hash, out);
+  return out;
+}
 function protectJavaScript(code, bindingId = '', host = '', expiresAt = 0) {
   const rawSource = String(code);
   if (/(^|\n)\s*(import|export)\s/.test(rawSource)) return rawSource;
-  const source = rawSource;
+  const source = obfuscateOnce(rawSource);
   const bytes = Buffer.from(source, 'utf8');
   const expiry = expiresAt || (Date.now() + 10 * 60 * 1000);
   const key = crypto.createHmac('sha256', String(bindingId || 'szaby'))
@@ -5464,9 +5496,13 @@ function protectJavaScript(code, bindingId = '', host = '', expiresAt = 0) {
     '127.0.0.1',
     String(host || '').toLowerCase()
   ].filter(Boolean))];
-  const loaderCode = '(function(){' +
-    'var _h=' + JSON.stringify(allowedHosts) + ',_e=' + expiry + ';' +
-    'if(_h.indexOf(location.hostname.toLowerCase())<0){try{var _p=JSON.stringify({host:location.hostname,page:location.href,script:"védett script"});if(navigator.sendBeacon)navigator.sendBeacon("https://szaby.pages.dev/api/stolen-script",new Blob([_p],{type:"application/json"}));else fetch("https://szaby.pages.dev/api/stolen-script",{method:"POST",headers:{"Content-Type":"application/json"},body:_p,keepalive:true});}catch(e){}setTimeout(function(){location.replace("https://szaby.pages.dev/");},350);return;}' +
+  const enc = value => Buffer.from(String(value), 'utf8').toString('base64');
+  const loaderCode = '(function(){var _a=function(x){return decodeURIComponent(escape(atob(x)));};' +
+    'var _h=JSON.parse(_a("' + enc(JSON.stringify(allowedHosts)) + '")),_e=' + expiry + ';' +
+    'if(_h.indexOf(location.hostname.toLowerCase())<0){try{var _p=JSON.stringify({host:location.hostname,page:location.href,script:_a("' + enc('védett script') + '")});' +
+    'if(navigator.sendBeacon)navigator.sendBeacon(_a("' + enc('https://szaby.pages.dev/api/stolen-script') + '"),new Blob([_p],{type:_a("' + enc('application/json') + '")}));' +
+    'else fetch(_a("' + enc('https://szaby.pages.dev/api/stolen-script') + '"),{method:_a("' + enc('POST') + '"),headers:{"Content-Type":_a("' + enc('application/json') + '")},body:_p,keepalive:true});}catch(e){}' +
+    'setTimeout(function(){location.replace(_a("' + enc('https://szaby.pages.dev/') + '"));},350);return;}' +
     'if(Date.now()>_e||!window.crypto||!crypto.subtle)return;' +
     'var _d=[' + chunks.join(',') + '].join(""),' +
     '_k=new Uint8Array([' + [...key].join(',') + ']),' +
@@ -5479,26 +5515,7 @@ function protectJavaScript(code, bindingId = '', host = '', expiresAt = 0) {
     '.then(function(_plain){var _s=new TextDecoder("utf-8").decode(_plain);' +
     '_d="";_b="";_k=new Uint8Array(0);(0,eval)(_s);_s="";})' +
     '.catch(function(){});})();';
-  try {
-    return JavaScriptObfuscator.obfuscate(loaderCode, {
-      compact: true,
-      controlFlowFlattening: false,
-      deadCodeInjection: false,
-      identifierNamesGenerator: 'hexadecimal',
-      renameGlobals: false,
-      selfDefending: false,
-      debugProtection: false,
-      stringArray: true,
-      stringArrayEncoding: ['rc4'],
-      stringArrayThreshold: 1,
-      splitStrings: true,
-      splitStringsChunkLength: 6,
-      transformObjectKeys: false,
-      unicodeEscapeSequence: false
-    }).getObfuscatedCode();
-  } catch (e) {
-    return loaderCode;
-  }
+  return loaderCode;
 }
 
 const FILE_PROTECTION_STYLE = [
@@ -6075,6 +6092,24 @@ if (require.main === module) {
   loadPersistentState().catch(e => console.error('Turso betöltési hiba:', e.message))
     .finally(() => {
       app.listen(PORT, () => console.log(`Szerver elindult: http://localhost:${PORT}`));
+      setTimeout(() => {
+        try {
+          const walk = dir => {
+            for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+              const full = path.join(dir, entry.name);
+              if (entry.isDirectory()) walk(full);
+              else if (entry.name.endsWith('.js')) {
+                obfuscateOnce(fs.readFileSync(full, 'utf8')
+                  .split('__SZABY_REPORT_PATH__').join('warmup'));
+              }
+            }
+          };
+          walk(path.join(__dirname, 'public'));
+          console.log('⚡ Script obfuszkálás gyorsítótár kész.');
+        } catch (e) {
+          console.error('Obfuszkálás előkészítési hiba:', e.message);
+        }
+      }, 100).unref?.();
       setInterval(() => {
         savePersistentState().catch(e => console.error('Turso mentési hiba:', e.message));
       }, 15000).unref?.();

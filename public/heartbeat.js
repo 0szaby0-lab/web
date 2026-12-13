@@ -919,10 +919,10 @@
         }
         if (data && data.banned) {
           stopped = true;
-          window.location.replace(data.redirect || '/banned-vpn.html');
+          window.location.replace(data.redirect || '/');
         } else if (res.status === 403) {
           stopped = true;
-          window.location.replace('/banned-vpn.html');
+          window.location.replace('/');
         }
       });
     }).catch(function () {

@@ -4370,7 +4370,7 @@ async function handlePresence(req, res) {
       }
       return res.status(403).json({
         ok: false, banned: true, reason: 'vpn',
-        redirect: '/banned-vpn.html'
+        redirect: '/'
       });
     }
     // Nem VPN: ez az aktuális eredeti IP (IP váltás VPN nélkül frissíti,
@@ -4427,7 +4427,7 @@ async function handlePresence(req, res) {
       (banResult.distinctOriginal || banResult.protectedOriginal));
     return res.status(403).json({
       ok: false, banned: true, reason: 'vpn', banHours: 48,
-      redirect: originalBanned ? '/banned-vpn.html' : '/banned-ip.html'
+      redirect: originalBanned ? '/' : '/banned-ip.html'
     });
   }
   // Nem VPN: session létrehozása/frissítése ezzel az eredeti IP-vel.
@@ -4504,7 +4504,7 @@ app.use(async (req, res, next) => {
     ipInfoCache.delete(ip);
     try {
       const fresh = await withTimeout(getIpInfo(ip), VPN_CHECK_TIMEOUT_MS, 'VPN oldal újraellenőrzés');
-      if (fresh && !fresh.vpn) return res.redirect(302, '/');
+      return res.redirect(302, '/');
       cached = fresh;
     } catch (e) { /* hiba esetén marad a VPN oldal */ }
   }

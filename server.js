@@ -39,12 +39,28 @@ const ADMIN_PASSWORD = process.env.G_ADMIN_PASSWORD || process.env.ADMIN_PASSWOR
 const COUNTER_API_URL = process.env.COUNTER_API_URL;
 // Titkos jelentési útvonal env-ből. A valódi érték csak Renderen van,
 // a kódban csak helyőrző szerepel. Példa érték: /api/<hosszú-véletlen-szöveg>
-const REPORT_ENDPOINT_PATH = (() => {
+const REPORT_ENDPOINT_SECRET = (() => {
   const raw = String(process.env.J_REPORT_ENDPOINT_PATH || '').trim();
-  return /^\/api\/[A-Za-z0-9_-]{16,120}$/.test(raw)
-    ? raw
-    : '/api/biztonsagi-naplo-v1';
+  return crypto.createHash('sha256')
+    .update(raw || crypto.randomBytes(32).toString('hex')).digest();
 })();
+function makeReportPath(bindingId) {
+  const expiresAt = Date.now() + 10 * 60 * 1000;
+  const sig = crypto.createHmac('sha256', REPORT_ENDPOINT_SECRET)
+    .update(`${bindingId}.${expiresAt}`).digest('base64url');
+  return `/api/r-${expiresAt}.${sig}`;
+}
+function verifyReportToken(req, token) {
+  const [expiresRaw, sig] = String(token || '').split('.');
+  const expiresAt = Number(expiresRaw);
+  if (!expiresAt || expiresAt < Date.now() || !sig) return false;
+  const bindingId = getAssetBindingId(req);
+  const expected = crypto.createHmac('sha256', REPORT_ENDPOINT_SECRET)
+    .update(`${bindingId}.${expiresAt}`).digest('base64url');
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expected);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
 const TRUST_CLOUDFLARE = process.env.TRUST_CLOUDFLARE === 'true';
 // Cloudflare Pages proxy (szaby.pages.dev) közös titka. Csak ezzel a
 // kulccsal hisszük el az X-Szaby-Client-IP fejlécet; kulcs nélkül vagy
@@ -4764,7 +4780,8 @@ function isAllowedOrigin(req) {
   return true;
 }
 
-app.post(REPORT_ENDPOINT_PATH, express.json(), asyncHandler(async (req, res) => {
+app.post('/api/r-:token', express.json(), asyncHandler(async (req, res) => {
+  if (!verifyReportToken(req, req.params.token)) return res.status(403).json({ ok: false });
   const ip = getClientIp(req);
   const { reason, page } = req.body || {};
 
@@ -5493,7 +5510,7 @@ app.use((req, res, next) => {
   }
   const bindingId = assetSessionId(req, res, true);
   const rewritten = injectFileProtection(rewriteHtmlAssets(
-    html.split('__SZABY_REPORT_PATH__').join(REPORT_ENDPOINT_PATH),
+    html.split('__SZABY_REPORT_PATH__').join(makeReportPath(bindingId)),
     htmlFile.baseDir, bindingId, getPublicHost(req)));
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   res.setHeader('Cache-Control', 'no-cache');
@@ -5523,7 +5540,7 @@ function serveTransformedAsset(req, res, cleanPath, ext, bindingId) {
         source, baseDir, bindingId, getPublicHost(req)));
     } else {
       body = protectJavaScript(
-        source.split('__SZABY_REPORT_PATH__').join(REPORT_ENDPOINT_PATH),
+        source.split('__SZABY_REPORT_PATH__').join(makeReportPath(bindingId)),
         bindingId, getPublicHost(req), tokenExpiresAt);
     }
     const etag = '"' + crypto.createHash('sha256').update(body)

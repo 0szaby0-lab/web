@@ -255,7 +255,7 @@ main h2 { font-size:clamp(4.6rem,11vw,9rem) !important; line-height:.86 !importa
     border:1px solid rgba(255,255,255,.12); border-radius:18px;
     color:#d7dae0; font-size:.74rem; font-weight:950; letter-spacing:.18em; white-space:nowrap;
 }
-.hub-toolbar { position:sticky; top:92px; z-index:40; backdrop-filter:blur(18px); }
+.hub-toolbar { position:relative; z-index:60; background:#080809; }
 #gamesGrid { grid-template-columns:repeat(3,minmax(0,1fr)) !important; }
 #gamesGrid .glass-card { display:flex !important; flex-direction:column; border-radius:28px !important; }
 #gamesGrid .glass-card > div:first-child { min-height:250px !important; }
@@ -268,7 +268,6 @@ main h2 { font-size:clamp(4.6rem,11vw,9rem) !important; line-height:.86 !importa
     main { padding:28px 14px 54px !important; }
     main h2 { font-size:clamp(4.2rem,22vw,6.5rem) !important; }
     .hub-stats-v4 div { min-height:96px; padding:15px; border-radius:21px; }
-    .hub-toolbar { top:86px; }
     #gamesGrid { grid-template-columns:1fr !important; }
     #gamesGrid .glass-card > div:first-child { min-height:230px !important; }
 }

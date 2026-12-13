@@ -5252,10 +5252,10 @@ const FILE_PROTECTION_STYLE = [
   'body{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}',
   'input,textarea,select,[contenteditable="true"]{-webkit-user-select:text;user-select:text}',
   'img,video{-webkit-user-drag:none;user-drag:none}',
-  '.szaby-watermark{position:absolute;overflow:hidden;pointer-events:none;z-index:90}',
+  '.szaby-watermark{position:absolute;overflow:hidden;pointer-events:none;z-index:5}',
   '.szaby-watermark>div{position:absolute;left:-30%;top:-30%;width:160%;height:160%;' +
     'transform:rotate(-24deg);display:flex;flex-wrap:wrap;align-content:space-around;' +
-    'justify-content:center;text-align:center;color:rgba(255,255,255,.16);' +
+    'justify-content:center;text-align:center;color:rgba(255,255,255,.08);' +
     'font-family:Arial,sans-serif;font-weight:700;letter-spacing:.18em;' +
     'line-height:2.4;text-shadow:0 1px 3px rgba(0,0,0,.45);word-spacing:1.2em}'
 ].join('');
@@ -5337,7 +5337,7 @@ const FILE_PROTECTION_SCRIPT = [
     'overlay.style.top=(rect.top+window.scrollY)+"px";' +
     'overlay.style.width=rect.width+"px";overlay.style.height=rect.height+"px";' +
     'overlay.style.borderRadius=style.borderRadius;' +
-    'overlay.style.zIndex=el.closest("#downloadModal,.modal,[role=dialog]")?"1001":"90";' +
+    'overlay.style.zIndex=el.closest("#downloadModal,.modal,[role=dialog]")?"5":"5";' +
     'var inner=overlay.firstChild;inner.style.fontSize=Math.max(10,Math.min(28,rect.width/6))+"px";}',
   'function syncWatermarks(){if(!document.body)return;' +
     'document.querySelectorAll("img,video").forEach(syncWatermark);' +

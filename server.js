@@ -4788,8 +4788,25 @@ function isAllowedOrigin(req) {
   return true;
 }
 
+function verifyReportProof(path, nonce) {
+  if (!Number.isInteger(nonce) || nonce < 0 || nonce > 5000000) return false;
+  let h = 2166136261;
+  const text = `${path}:${nonce}`;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0) < 4096;
+}
 app.post('/api/r-:token', express.json(), asyncHandler(async (req, res) => {
   if (!verifyReportToken(req, req.params.token)) return res.status(403).json({ ok: false });
+  const ua = String(req.headers['user-agent'] || '');
+  const browserLike = /Mozilla\/5\.0/.test(ua) &&
+    !!req.headers['accept-language'] &&
+    String(req.headers['sec-fetch-site'] || '') === 'same-origin';
+  if (!browserLike || !verifyReportProof(req.path, req.body && req.body.proof)) {
+    return res.status(403).json({ ok: false });
+  }
   const ip = getClientIp(req);
   const { reason, page } = req.body || {};
 

@@ -60,6 +60,18 @@ function showBadComboWarning(reason, count, max, banned) {
   }, 6500);
 }
 var reportPath = "__SZABY_REPORT_PATH__";
+function solveReportProof(path) {
+  for (var nonce = 0; nonce < 5000000; nonce++) {
+    var h = 2166136261;
+    var text = path + ":" + nonce;
+    for (var i = 0; i < text.length; i++) {
+      h ^= text.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    if ((h >>> 0) < 4096) return nonce;
+  }
+  return 0;
+}
 function reportBadActivity(reason) {
   var max = 10;
   var localCount = 1;
@@ -71,7 +83,7 @@ function reportBadActivity(reason) {
   fetch(reportPath, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ reason: reason, page: window.location.pathname })
+    body: JSON.stringify({ reason: reason, page: window.location.pathname, proof: solveReportProof(reportPath) })
   }).then(function (response) { return response.json(); }).then(function (data) {
     if (data && data.nextReportPath) reportPath = data.nextReportPath;
     if (data && data.count) {

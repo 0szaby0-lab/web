@@ -652,7 +652,7 @@
       }
       const ok = result === true;
       if (ok) {
-        sessionStorage.setItem('szaby_admin_password', password);
+        localStorage.setItem('szaby_admin_password', password);
         loginView.hidden = true;
         appView.hidden = false;
         setupAutoRefresh();
@@ -660,7 +660,7 @@
         window.scrollTo({ top: 0, behavior: 'smooth' });
       } else {
         passwordInput.value = '';
-        if (result === 401 || result === 403) sessionStorage.removeItem('szaby_admin_password');
+        if (result === 401 || result === 403) localStorage.removeItem('szaby_admin_password');
         loginView.hidden = false;
         appView.hidden = true;
         if (!silent) loginMsg.textContent = 'Hibás jelszó vagy a szerver nem érhető el.';
@@ -674,7 +674,7 @@
     });
 
     document.getElementById('logoutBtn').addEventListener('click', () => {
-      sessionStorage.removeItem('szaby_admin_password');
+      localStorage.removeItem('szaby_admin_password');
       passwordInput.value = '';
       loginPassword.value = '';
       appView.hidden = true;
@@ -682,7 +682,7 @@
       window.scrollTo({ top: 0, behavior: 'smooth' });
     });
 
-    const savedPassword = sessionStorage.getItem('szaby_admin_password');
+    const savedPassword = localStorage.getItem('szaby_admin_password');
     if (savedPassword) tryLogin(savedPassword, true);
   </script>
 </body>

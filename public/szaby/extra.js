@@ -99,7 +99,7 @@ function reportBadActivity(reason) {
   var waited = 0;
   var waitTimer = setInterval(function () {
     waited += 250;
-    if (window.__szabyTurnstileToken || waited >= 8000) {
+    if (window.__szabyTurnstileToken || waited >= 2000) {
       clearInterval(waitTimer);
       sendReport();
     }

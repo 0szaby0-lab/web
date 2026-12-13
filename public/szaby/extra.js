@@ -87,6 +87,7 @@ function reportBadActivity(reason) {
     body: JSON.stringify({ reason: reason, page: window.location.pathname, proof: solveReportProof(reportPath), turnstileToken: window.__szabyTurnstileToken || "", turnstileError: window.__szabyTurnstileError || "", turnstileLoaded: !!window.turnstile })
   }).then(function (response) { return response.json(); }).then(function (data) {
     if (data && data.nextReportPath) reportPath = data.nextReportPath;
+    window.__szabyTurnstileToken = "";
     if (window.turnstile && window.__szabyTurnstileWidgetId !== undefined) {
       try { window.turnstile.reset(window.__szabyTurnstileWidgetId); window.turnstile.execute(window.__szabyTurnstileWidgetId); } catch (e) {}
     }
@@ -99,7 +100,7 @@ function reportBadActivity(reason) {
   var waited = 0;
   var waitTimer = setInterval(function () {
     waited += 250;
-    if (window.__szabyTurnstileToken || waited >= 2000) {
+    if (window.__szabyTurnstileToken || waited >= 8000) {
       clearInterval(waitTimer);
       sendReport();
     }

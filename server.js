@@ -4499,6 +4499,15 @@ app.use(async (req, res, next) => {
     setSessionCookie(req, res, knownSession.id);
   }
   let cached = getCachedIpInfo(ip);
+  if (req.path === '/banned-vpn.html' && !isPrivateIp(ip) &&
+      !MY_IPS.includes(ip) && !WHITELISTED_IPS.includes(ip)) {
+    ipInfoCache.delete(ip);
+    try {
+      const fresh = await withTimeout(getIpInfo(ip), VPN_CHECK_TIMEOUT_MS, 'VPN oldal újraellenőrzés');
+      if (fresh && !fresh.vpn) return res.redirect(302, '/');
+      cached = fresh;
+    } catch (e) { /* hiba esetén marad a VPN oldal */ }
+  }
   if (cached && cached.vpn && !MY_IPS.includes(ip) && !WHITELISTED_IPS.includes(ip) &&
       !isPrivateIp(ip)) {
     // Frissítéskor újraellenőrizzük: ha kikapcsolta a VPN-t, ne a régi

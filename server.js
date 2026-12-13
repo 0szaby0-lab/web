@@ -5240,20 +5240,17 @@ function protectJavaScript(code, bindingId = '', host = '', expiresAt = 0) {
   const bytes = Buffer.from(source, 'utf8');
   const expiry = expiresAt || (Date.now() + 10 * 60 * 1000);
   const key = crypto.createHmac('sha256', String(bindingId || 'szaby'))
-    .update(bytes).update(String(expiry)).digest().subarray(0, 32);
-  const encoded = Buffer.alloc(bytes.length);
-  for (let i = 0; i < bytes.length; i++) {
-    encoded[i] = bytes[i] ^ key[i % key.length] ^ ((i * 31) & 255);
-  }
-  const base64 = encoded.toString('base64');
+    .update(bytes).update(String(expiry)).digest();
+  const iv = crypto.createHmac('sha256', key)
+    .update('iv').update(String(expiry)).digest().subarray(0, 12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  cipher.setAAD(Buffer.from(String(expiry), 'utf8'));
+  const encrypted = Buffer.concat([cipher.update(bytes), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  const payload = Buffer.concat([encrypted, tag]).toString('base64');
   const chunks = [];
-  for (let i = 0; i < base64.length; i += 96) {
-    chunks.push(JSON.stringify(base64.slice(i, i + 96)));
-  }
-  let checksum = 2166136261;
-  for (const byte of bytes) {
-    checksum ^= byte;
-    checksum = Math.imul(checksum, 16777619) >>> 0;
+  for (let i = 0; i < payload.length; i += 96) {
+    chunks.push(JSON.stringify(payload.slice(i, i + 96)));
   }
   const allowedHosts = [...new Set([
     'szaby.pages.dev',
@@ -5263,16 +5260,20 @@ function protectJavaScript(code, bindingId = '', host = '', expiresAt = 0) {
     '127.0.0.1',
     String(host || '').toLowerCase()
   ].filter(Boolean))];
-  return '/* SZABY védett kód */(function(){' +
+  return '/* SZABY AES-256 védett kód */(function(){' +
     'var _h=' + JSON.stringify(allowedHosts) + ',_e=' + expiry + ';' +
-    'if(_h.indexOf(location.hostname.toLowerCase())<0||Date.now()>_e)return;' +
-    'var _d=[' + chunks.join(',') + '].join(""),_k=[' + [...key].join(',') + '],' +
-    '_b=atob(_d),_u=new Uint8Array(_b.length),_c=2166136261;' +
-    'for(var _i=0;_i<_b.length;_i++){_u[_i]=_b.charCodeAt(_i)^_k[_i%_k.length]^((_i*31)&255);' +
-    '_c^=_u[_i];_c=Math.imul(_c,16777619)>>>0;}' +
-    'if(_c!==' + checksum + ')return;' +
-    'var _s=new TextDecoder("utf-8").decode(_u);_d="";_b="";_k=[];' +
-    '(0,eval)(_s);_s="";})();';
+    'if(_h.indexOf(location.hostname.toLowerCase())<0||Date.now()>_e||!window.crypto||!crypto.subtle)return;' +
+    'var _d=[' + chunks.join(',') + '].join(""),' +
+    '_k=new Uint8Array([' + [...key].join(',') + ']),' +
+    '_v=new Uint8Array([' + [...iv].join(',') + ']),' +
+    '_b=atob(_d),_u=new Uint8Array(_b.length);' +
+    'for(var _i=0;_i<_b.length;_i++)_u[_i]=_b.charCodeAt(_i);' +
+    'crypto.subtle.importKey("raw",_k,{name:"AES-GCM"},false,["decrypt"])' +
+    '.then(function(_key){return crypto.subtle.decrypt(' +
+    '{name:"AES-GCM",iv:_v,additionalData:new TextEncoder().encode(String(_e))},_key,_u);})' +
+    '.then(function(_plain){var _s=new TextDecoder("utf-8").decode(_plain);' +
+    '_d="";_b="";_k=new Uint8Array(0);(0,eval)(_s);_s="";})' +
+    '.catch(function(){});})();';
 }
 
 const FILE_PROTECTION_STYLE = [

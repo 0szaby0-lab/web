@@ -177,6 +177,22 @@
       .admin-v4 .summary { grid-template-columns:repeat(2,minmax(0,1fr)); }
     }
   [data-panel][hidden]{display:none!important}.admin-sidebar nav a.active,.quick-nav a.active{background:#fff;color:#000}
+
+  .dashboard:has(.control-column[hidden]){grid-template-columns:minmax(0,1fr)}
+  .table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
+  @media (max-width:900px){
+    .dashboard{grid-template-columns:minmax(0,1fr)!important}
+    .control-column{position:static;width:100%}
+    .list-column{min-width:0;width:100%}
+    .quick-nav{display:none}
+    .admin-hero-v4 h2{font-size:clamp(3.2rem,17vw,5rem)}
+    .card{padding:20px}
+    table{min-width:560px}
+  }
+  @media (min-width:901px){
+    .admin-v4{max-width:1500px}
+    .dashboard{gap:18px}
+  }
 </style>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="shortcut icon" href="/favicon.svg">

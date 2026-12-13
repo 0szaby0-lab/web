@@ -3833,6 +3833,19 @@ function sendBannedPage(res, page, ip, infoOverride) {
 // DevTools figyelmeztető/tiltó oldal és állapot. Ez az oldal tiltás
 // alatt is megnyílik, hogy elmagyarázza, mi történt, hány próbálkozásnál
 // tart a látogató, és mennyi van hátra a tiltásból.
+function injectTurnstile(html) {
+  if (!TURNSTILE_SITE_KEY || !html.includes('</body>')) return html;
+  return html.replace('</body>',
+    '<div id="szaby-turnstile" style="display:none"></div>' +
+    '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>' +
+    '<script>window.__szabyTurnstileToken="";window.__szabyTurnstileTimer=setInterval(function(){' +
+    'if(window.turnstile&&document.getElementById("szaby-turnstile")){clearInterval(window.__szabyTurnstileTimer);' +
+    'window.__szabyTurnstileWidgetId=window.turnstile.render("#szaby-turnstile",{sitekey:"' +
+    TURNSTILE_SITE_KEY.replace(/[^A-Za-z0-9_-]/g, '') +
+    '",callback:function(token){window.__szabyTurnstileToken=token;},' +
+    '"expired-callback":function(){window.__szabyTurnstileToken="";}});}},250);</script></body>');
+}
+
 app.get(DEVTOOLS_WARNING_PATH, (req, res) => {
   const identity = devtoolsIdentity(req);
   const record = identity.exempt ? null : findDevtoolsRecord(identity);

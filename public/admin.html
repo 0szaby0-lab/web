@@ -82,7 +82,7 @@
     .login-brand { display:flex; align-items:center; gap:11px; margin-bottom:44px; font-weight:950; letter-spacing:.14em; }
     .login-brand small { display:block; margin-top:2px; color:var(--muted); font-size:.62rem; letter-spacing:.18em; }
     .login-card h1 { font-size:clamp(3.4rem,13vw,5.8rem); }
-    .login-button { min-height:56px; border-radius:999px; background:#fff; color:#000; font-size:1rem; }
+    .login-button { min-height:56px; border-radius:999px; background:#fff!important; color:#000!important; font-size:1rem; }
     .login-meta { display:flex; justify-content:space-between; gap:12px; margin-top:24px; color:var(--muted); font-size:.72rem; font-weight:900; letter-spacing:.1em; text-transform:uppercase; }
     .topbar { position:sticky; top:12px; z-index:20; }
     .logout-btn { width:auto; margin:0; padding:9px 13px; border-radius:999px; font-size:.8rem; }
@@ -508,7 +508,7 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ password: passwordInput.value })
       });
-      if (!r.ok) { msg.textContent = await r.text(); return false; }
+      if (!r.ok) { msg.textContent = await r.text(); return r.status; }
       const data = await r.json();
       lastAdminData = data;
       renderInsights(data);
@@ -645,7 +645,12 @@
     async function tryLogin(password, silent) {
       passwordInput.value = password;
       if (!silent) loginMsg.textContent = 'Bejelentkezés...';
-      const ok = await loadStatus();
+      let result = await loadStatus();
+      if (result !== true && result !== 401 && result !== 403) {
+        await new Promise(resolve => setTimeout(resolve, 2500));
+        result = await loadStatus();
+      }
+      const ok = result === true;
       if (ok) {
         sessionStorage.setItem('szaby_admin_password', password);
         loginView.hidden = true;
@@ -655,7 +660,7 @@
         window.scrollTo({ top: 0, behavior: 'smooth' });
       } else {
         passwordInput.value = '';
-        sessionStorage.removeItem('szaby_admin_password');
+        if (result === 401 || result === 403) sessionStorage.removeItem('szaby_admin_password');
         loginView.hidden = false;
         appView.hidden = true;
         if (!silent) loginMsg.textContent = 'Hibás jelszó vagy a szerver nem érhető el.';

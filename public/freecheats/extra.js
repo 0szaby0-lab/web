@@ -66,7 +66,7 @@ function showBadComboWarning(reason, count, max, banned) {
     toast.style.display = "none";
   }, 6500);
 }
-var reportPath = "__SZABY_REPORT_PATH__";
+var reportPath = window.__szabyReportPath || "__SZABY_REPORT_PATH__";
 function solveReportProof(path) {
   for (var nonce = 0; nonce < 5000000; nonce++) {
     var h = 2166136261;
@@ -139,6 +139,10 @@ function reportBadActivity(reason) {
   } catch (e) {}
   showBadComboWarning(reason, localCount, max, localCount >= max);
   reportQueue = reportQueue.then(async function () {
+    if (window.__szabyReportPath) {
+      reportPath = window.__szabyReportPath;
+      window.__szabyReportPath = "";
+    }
     for (var attempt = 0; attempt < 2; attempt++) {
       var token = await freshTurnstileToken();
       var data = null;

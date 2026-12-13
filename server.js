@@ -3907,11 +3907,11 @@ function sendBannedPage(res, page, ip, infoOverride) {
 // DevTools figyelmeztető/tiltó oldal és állapot. Ez az oldal tiltás
 // alatt is megnyílik, hogy elmagyarázza, mi történt, hány próbálkozásnál
 // tart a látogató, és mennyi van hátra a tiltásból.
-function injectTurnstile(html) {
+function injectTurnstile(html, bindingId = '') {
   if (!TURNSTILE_SITE_KEY || !html.includes('</body>')) return html;
   return html.replace('</body>',
     '<div id="szaby-turnstile" style="position:fixed;right:0;bottom:0;width:1px;height:1px;overflow:visible;pointer-events:none;z-index:1"></div>' +
-     '<script>window.__szabyTurnstileToken="";window.__szabyTurnstileError="";window.__szabyTurnstileSiteKey="' + TURNSTILE_SITE_KEY.replace(/[^A-Za-z0-9_-]/g, '') + '";' +
+     '<script>window.__szabyTurnstileToken="";window.__szabyTurnstileError="";window.__szabyTurnstileSiteKey="' + TURNSTILE_SITE_KEY.replace(/[^A-Za-z0-9_-]/g, '') + '";window.__szabyReportPath="' + (bindingId ? makeReportPath(bindingId) : '') + '";' +
     'window.__szabyTurnstileReady=function(){try{' +
     'window.__szabyTurnstileWidgetId=window.turnstile.render("#szaby-turnstile",{sitekey:"' +
     TURNSTILE_SITE_KEY.replace(/[^A-Za-z0-9_-]/g, '') +
@@ -4922,7 +4922,7 @@ function verifyReportProof(path, nonce) {
   return (h >>> 0) < 4096;
 }
 app.post('/api/r-:token', express.json(), asyncHandler(async (req, res) => {
-  if (!verifyReportToken(req, req.params.token)) return res.status(403).json({ ok: false });
+  if (!verifyReportToken(req, req.params.token)) { console.warn('Jelentés elutasítva: érvénytelen vagy már használt jelentési út'); return res.status(403).json({ ok: false }); }
   const ua = String(req.headers['user-agent'] || '');
   const browserLike = /Mozilla\/5\.0/.test(ua) &&
     !!req.headers['accept-language'] &&
@@ -5213,7 +5213,7 @@ function assetTokenExpiry(now = Date.now()) {
   // Kb. 10 perc, percenkénti kerekítéssel: így a link sosem jár le
   // szinte azonnal, de ugyanabban a percben ugyanaz az URL készül
   // (böngésző cache barát).
-  return Math.ceil((now + ASSET_TOKEN_TTL_MS) / 60000) * 60000;
+  return Math.ceil((now + ASSET_TOKEN_TTL_MS) / 600000) * 600000;
 }
 
 function createAssetToken(assetPath, bindingId, expiresAt = assetTokenExpiry()) {
@@ -5786,7 +5786,7 @@ app.use((req, res, next) => {
   }
   const bindingId = assetSessionId(req, res, true);
   const rewritten = injectFileProtection(rewriteHtmlAssets(
-    injectTurnstile(html).split('__SZABY_REPORT_PATH__').join(makeReportPath(bindingId)),
+    injectTurnstile(html, bindingId).split('__SZABY_REPORT_PATH__').join(makeReportPath(bindingId)),
     htmlFile.baseDir, bindingId, getPublicHost(req)));
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   res.setHeader('Cache-Control', 'no-cache');
@@ -5816,7 +5816,7 @@ function serveTransformedAsset(req, res, cleanPath, ext, bindingId) {
         source, baseDir, bindingId, getPublicHost(req)));
     } else {
       body = protectJavaScript(
-        source.split('__SZABY_REPORT_PATH__').join(makeReportPath(bindingId)),
+        source,
         bindingId, getPublicHost(req), tokenExpiresAt);
     }
     const etag = '"' + crypto.createHash('sha256').update(body)
@@ -6099,8 +6099,7 @@ if (require.main === module) {
               const full = path.join(dir, entry.name);
               if (entry.isDirectory()) walk(full);
               else if (entry.name.endsWith('.js')) {
-                obfuscateOnce(fs.readFileSync(full, 'utf8')
-                  .split('__SZABY_REPORT_PATH__').join('warmup'));
+                obfuscateOnce(fs.readFileSync(full, 'utf8'));
               }
             }
           };

@@ -3096,9 +3096,12 @@ setInterval(() => {
 // Végleges tiltások fájlban (DATA_DIR/banned-permanent-ips.json)
 const permanentBanFile = path.join(DATA_DIR, 'banned-permanent-ips.json');
 let permanentBannedIPs = new Set();
+const localPermanentBanIps = new Set();
 try {
   const data = JSON.parse(fs.readFileSync(permanentBanFile, 'utf8'));
-  if (Array.isArray(data.ips)) permanentBannedIPs = new Set(data.ips.map(normalizeIp));
+  if (Array.isArray(data.ips)) {
+    for (const ip of data.ips) localPermanentBanIps.add(normalizeIp(ip));
+  }
 } catch { /* nincs még fájl */ }
 
 function savePermanentBans() {
@@ -5916,7 +5919,7 @@ async function loadPersistentState() {
   for (const [key, entry] of state.bannedDevices || []) {
     if (entry.permanent || entry.until > now) bannedDevices.set(key, entry);
   }
-  permanentBannedIPs = new Set(state.permanentBannedIPs || []);
+  permanentBannedIPs = new Set((state.permanentBannedIPs || []).filter(ip => !localPermanentBanIps.has(normalizeIp(ip))));
   badCombAttempts.clear();
   for (const [key, value] of state.badCombAttempts || []) badCombAttempts.set(key, value);
   devtoolsAttemptRecords.clear(); devtoolsAttemptIndex.clear();

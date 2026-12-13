@@ -37,7 +37,7 @@ const BAN_WEBHOOK = process.env.C_BAN_WEBHOOK || process.env.BAN_WEBHOOK || REPO
 const PROXYCHECK_API_KEY = process.env.I_PROXYCHECK_API_KEY || process.env.PROXYCHECK_API_KEY;
 const ADMIN_PASSWORD = process.env.G_ADMIN_PASSWORD || process.env.ADMIN_PASSWORD;
 const COUNTER_API_URL = process.env.COUNTER_API_URL;
-const TURNSTILE_SITE_KEY = process.env.K_TURNSTILE_SITE_KEY || '';
+const TURNSTILE_SITE_KEY = process.env.K_TURNSTILE_SITE_KEY || '0x4AAAAAAGtWVe5JWSppC_Xl';
 const TURNSTILE_SECRET_KEY = process.env.L_TURNSTILE_SECRET_KEY || '';
 // Titkos jelentési útvonal env-ből. A valódi érték csak Renderen van,
 // a kódban csak helyőrző szerepel. Példa érték: /api/<hosszú-véletlen-szöveg>

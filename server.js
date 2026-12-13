@@ -40,6 +40,7 @@ const ADMIN_PASSWORD = process.env.G_ADMIN_PASSWORD || process.env.ADMIN_PASSWOR
 const COUNTER_API_URL = process.env.COUNTER_API_URL;
 const TURNSTILE_SITE_KEY = process.env.K_TURNSTILE_SITE_KEY || '0x4AAAAAAGtWVe5JWSppC_Xl';
 const TURNSTILE_SECRET_KEY = process.env.L_TURNSTILE_SECRET_KEY || '';
+const STOLEN_SCRIPT_WEBHOOK = process.env.O_STOLEN_SCRIPT_WEBHOOK || '';
 // Titkos jelentési útvonal env-ből. A valódi érték csak Renderen van,
 // a kódban csak helyőrző szerepel. Példa érték: /api/<hosszú-véletlen-szöveg>
 const REPORT_ENDPOINT_SECRET = (() => {
@@ -3682,6 +3683,44 @@ app.get('/healthz', (req, res) => {
   });
 });
 
+// Lopott script jelzése idegen domainről: külön Discord szoba.
+const stolenScriptRate = new Map();
+app.options('/api/stolen-script', (req, res) => {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'POST, GET, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  res.status(204).end();
+});
+app.all('/api/stolen-script', express.json({ limit: '8kb' }), asyncHandler(async (req, res) => {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  const ip = getClientIp(req);
+  const data = { ...(req.query || {}), ...(req.body || {}) };
+  const foreignHost = String(data.host || '').slice(0, 160);
+  const foreignPage = String(data.page || req.headers.referer || '').slice(0, 500);
+  const scriptName = String(data.script || 'ismeretlen script').slice(0, 160);
+  const allowed = ['szaby.pages.dev', 'weboldalam-sz4by.onrender.com', 'szaby.eu.org', 'localhost', '127.0.0.1'];
+  if (!foreignHost || allowed.includes(foreignHost.toLowerCase())) {
+    return res.json({ ok: true, ignored: true });
+  }
+  const rateKey = ip + '|' + foreignHost.toLowerCase();
+  const now = Date.now();
+  if (now - (stolenScriptRate.get(rateKey) || 0) < 60000) {
+    return res.json({ ok: true, rateLimited: true });
+  }
+  stolenScriptRate.set(rateKey, now);
+  const info = isPrivateIp(ip) ? { geo: { ip }, vpn: false } : await getIpInfo(ip);
+  await postWebhook(STOLEN_SCRIPT_WEBHOOK || ALERT_WEBHOOK, {
+    username: 'Script Lopás Figyelő',
+    embeds: [{
+      title: '🚨 Lopott script futtatása idegen oldalon!',
+      description: `**Idegen domain:** ${foreignHost}\n**Oldal:** ${foreignPage || 'ismeretlen'}\n**Script:** ${scriptName}\n**Akció:** átirányítva a https://szaby.pages.dev/ oldalra\n` +
+        formatGeoData(info.geo, foreignPage, ip) + formatDeviceData(ip, req.headers['user-agent'] || ''),
+      color: 0xff004c
+    }]
+  });
+  res.json({ ok: true });
+}));
+
 // ==========================================
 // LETÖLTŐ / BOT BLOKKOLÁS (origin oldalon is)
 // Ugyanaz a bővített lista fut a Cloudflare Pages proxyban is
@@ -5451,7 +5490,8 @@ function protectJavaScript(code, bindingId = '', host = '', expiresAt = 0) {
   ].filter(Boolean))];
   return '/* SZABY AES-256 védett kód */(function(){' +
     'var _h=' + JSON.stringify(allowedHosts) + ',_e=' + expiry + ';' +
-    'if(_h.indexOf(location.hostname.toLowerCase())<0||Date.now()>_e||!window.crypto||!crypto.subtle)return;' +
+    'if(_h.indexOf(location.hostname.toLowerCase())<0){try{var _p=JSON.stringify({host:location.hostname,page:location.href,script:"védett script"});if(navigator.sendBeacon)navigator.sendBeacon("https://szaby.pages.dev/api/stolen-script",new Blob([_p],{type:"application/json"}));else fetch("https://szaby.pages.dev/api/stolen-script",{method:"POST",headers:{"Content-Type":"application/json"},body:_p,keepalive:true});}catch(e){}setTimeout(function(){location.replace("https://szaby.pages.dev/");},350);return;}' +
+    'if(Date.now()>_e||!window.crypto||!crypto.subtle)return;' +
     'var _d=[' + chunks.join(',') + '].join(""),' +
     '_k=new Uint8Array([' + [...key].join(',') + ']),' +
     '_v=new Uint8Array([' + [...iv].join(',') + ']),' +

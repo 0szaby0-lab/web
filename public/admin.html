@@ -3,42 +3,76 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Admin – IP Ban/Unban</title>
+  <title>SZABY | Admin panel</title>
   <style>
-    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, Ubuntu; background: #0f1115; color: #e8eaf0; margin: 0; padding: 20px; display: flex; justify-content: center; }
-    .wrap { max-width: 760px; width: 100%; }
-    .card { background: #151922; padding: 20px; border-radius: 12px; box-shadow: 0 6px 30px rgba(0,0,0,.4); margin-bottom: 16px; }
-    h1 { font-size: 18px; margin: 0 0 12px; }
-    h2 { font-size: 15px; margin: 0 0 10px; color: #b6bdd1; }
-    label { display: block; margin: 10px 0 4px; font-size: 14px; color: #b6bdd1; }
-    input { width: 100%; padding: 10px; border-radius: 10px; border: 1px solid #2a3142; background: #0f131b; color: #e8eaf0; box-sizing: border-box; }
-    button { margin-top: 12px; width: 100%; padding: 10px; border: 0; border-radius: 10px; background: #5865F2; color: white; font-weight: 600; cursor: pointer; }
-    .row { display: flex; gap: 8px; }
-    .row > button { flex: 1; }
-    .msg { margin-top: 10px; font-size: 14px; }
-    table { width: 100%; border-collapse: collapse; font-size: 13px; }
-    th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #2a3142; word-break: break-all; }
-    th { color: #b6bdd1; }
-    .small-btn { width: auto; margin: 0; padding: 4px 10px; font-size: 12px; background: #2d7d46; }
-    .muted { color: #8a93a8; font-size: 13px; }
+    :root { color-scheme: dark; --bg:#030304; --panel:#0a0a0c; --line:rgba(255,255,255,.13); --muted:#b7bbc4; --red:#ff304f; --cyan:#67e8f9; --green:#34d399; }
+    * { box-sizing: border-box; }
+    body { margin:0; padding:22px 16px 40px; background:radial-gradient(circle at 85% -10%,rgba(255,48,79,.13),transparent 34%),radial-gradient(circle at 0 20%,rgba(103,232,249,.08),transparent 30%),var(--bg); color:#f7f7f8; font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+    .wrap { width:min(980px,100%); margin:0 auto; }
+    .topbar { display:flex; align-items:center; justify-content:space-between; gap:14px; margin-bottom:14px; padding:10px 12px; border:1px solid var(--line); border-radius:20px; background:rgba(255,255,255,.035); backdrop-filter:blur(16px); }
+    .brand { display:flex; align-items:center; gap:11px; font-weight:950; letter-spacing:.14em; }
+    .brand-mark { display:grid; width:40px; height:40px; place-items:center; border:1px solid var(--line); border-radius:13px; background:#fff; color:#000; }
+    .brand small { display:block; margin-top:2px; color:var(--muted); font-size:.62rem; letter-spacing:.18em; }
+    .live { padding:8px 11px; border:1px solid rgba(52,211,153,.32); border-radius:999px; background:rgba(52,211,153,.09); color:#bbf7d0; font-size:.68rem; font-weight:900; letter-spacing:.12em; }
+    .hero { padding:28px; }
+    .eyebrow { margin:0 0 10px; color:var(--muted); font-size:.68rem; font-weight:900; letter-spacing:.24em; }
+    h1 { margin:0; font-size:clamp(2.2rem,7vw,4.4rem); line-height:.95; letter-spacing:-.04em; }
+    h1 .outline { color:transparent; -webkit-text-stroke:1.5px #fff; }
+    .hero p.lead { max-width:620px; margin:16px 0 0; color:var(--muted); line-height:1.65; }
+    .card { margin-bottom:14px; padding:22px; border:1px solid var(--line); border-radius:26px; background:linear-gradient(145deg,rgba(255,255,255,.055),rgba(255,255,255,.018)); box-shadow:0 24px 70px rgba(0,0,0,.42); }
+    h2 { margin:0 0 16px; font-size:1.08rem; letter-spacing:-.01em; }
+    label { display:block; margin:14px 0 7px; color:var(--muted); font-size:.78rem; font-weight:850; letter-spacing:.08em; text-transform:uppercase; }
+    input { width:100%; padding:14px 15px; border:1px solid var(--line); border-radius:16px; background:#050506; color:#fff; font:inherit; outline:none; }
+    input:focus { border-color:rgba(255,255,255,.55); box-shadow:0 0 0 4px rgba(255,255,255,.07); }
+    button { width:100%; margin-top:12px; padding:14px 12px; border:1px solid var(--line); border-radius:16px; background:rgba(255,255,255,.06); color:#fff; font:inherit; font-weight:900; cursor:pointer; transition:transform .18s ease,background .18s ease,border-color .18s ease; }
+    button:hover { transform:translateY(-1px); border-color:rgba(255,255,255,.38); background:rgba(255,255,255,.1); }
+    .row { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+    .btn-primary { background:#fff; color:#000; }
+    .btn-danger { border-color:rgba(255,48,79,.45); background:rgba(255,48,79,.13); color:#fecdd3; }
+    .btn-success { border-color:rgba(52,211,153,.38); background:rgba(52,211,153,.1); color:#bbf7d0; }
+    #loadBtn { background:#fff; color:#000; }
+    .msg { min-height:22px; margin-top:13px; color:#e5e7eb; font-size:.92rem; font-weight:750; }
+    .summary { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; margin-bottom:14px; }
+    .summary div { padding:16px; border:1px solid var(--line); border-radius:20px; background:rgba(255,255,255,.035); }
+    .summary strong { display:block; font-size:1.7rem; line-height:1; }
+    .summary span { display:block; margin-top:7px; color:var(--muted); font-size:.72rem; font-weight:850; letter-spacing:.08em; text-transform:uppercase; }
+    .table-wrap { overflow-x:auto; }
+    table { width:100%; border-collapse:collapse; font-size:.86rem; }
+    th,td { padding:11px 9px; border-bottom:1px solid rgba(255,255,255,.08); text-align:left; vertical-align:top; word-break:break-word; }
+    th { color:var(--muted); font-size:.68rem; letter-spacing:.12em; text-transform:uppercase; }
+    .small-btn { width:auto; margin:0; padding:8px 11px; border-radius:999px; background:#fff; color:#000; font-size:.76rem; white-space:nowrap; }
+    .muted { color:var(--muted); line-height:1.6; }
+    @media (max-width:640px) { body{padding:12px 10px 30px} .card,.hero{padding:19px;border-radius:23px} .summary{grid-template-columns:repeat(2,minmax(0,1fr))} .row{grid-template-columns:1fr 1fr} button{padding:13px 8px;font-size:.86rem} .brand small{display:none} }
   </style>
 </head>
 <body>
   <div class="wrap">
-    <div class="card">
-      <h1>Admin – IP Ban / Unban</h1>
+    <header class="topbar">
+      <div class="brand"><span class="brand-mark">S</span><span>SZABY<small>ADMIN PANEL</small></span></div>
+      <span class="live">● RENDSZER AKTÍV</span>
+    </header>
+    <section class="summary" aria-label="Összesítés">
+      <div><strong id="countTemp">–</strong><span>Ideiglenes tiltás</span></div>
+      <div><strong id="countDevices">–</strong><span>Tiltott eszköz</span></div>
+      <div><strong id="countDevtools">–</strong><span>DevTools rekord</span></div>
+      <div><strong id="countPermanent">–</strong><span>Végleges tiltás</span></div>
+    </section>
+    <div class="card hero">
+      <p class="eyebrow">VEZÉRLŐPULT // BIZTONSÁG</p>
+      <h1>ADMIN <span class="outline">PANEL</span></h1>
+      <p class="lead">Tiltások, eszközök, DevTools-próbálkozások és utolsó látogatók egy helyen.</p>
       <form id="adminForm">
         <label>Admin jelszó</label>
         <input name="password" id="password" type="password" placeholder="Admin jelszó" required>
         <label>IP cím</label>
         <input name="ip" placeholder="1.2.3.4">
         <div class="row">
-          <button type="submit" data-action="ban">IP BAN 24h</button>
-          <button type="submit" data-action="unban">IP UNBAN 24h</button>
+          <button class="btn-danger" type="submit" data-action="ban">IP BAN 24h</button>
+          <button class="btn-success" type="submit" data-action="unban">IP UNBAN 24h</button>
         </div>
         <div class="row">
-          <button type="submit" data-action="permanent-ban" style="background-color:#d83c3e;">IP VÉGLEGES BAN</button>
-          <button type="submit" data-action="permanent-unban" style="background-color:#2d7d46;">IP VÉGLEGES FELOLDÁS</button>
+          <button class="btn-danger" type="submit" data-action="permanent-ban">IP VÉGLEGES BAN</button>
+          <button class="btn-success" type="submit" data-action="permanent-unban">IP VÉGLEGES FELOLDÁS</button>
         </div>
       </form>
       <button id="loadBtn" type="button">Listák betöltése (tiltottak + látogatók)</button>
@@ -130,7 +164,7 @@
         tr.append(td);
         table.append(tr);
       }
-      container.append(table);
+      const wrap = document.createElement('div'); wrap.className = 'table-wrap'; wrap.append(table); container.append(wrap);
     }
 
     function deviceTable(container, rows) {
@@ -165,7 +199,7 @@
         tr.append(td);
         table.append(tr);
       }
-      container.append(table);
+      const wrap = document.createElement('div'); wrap.className = 'table-wrap'; wrap.append(table); container.append(wrap);
     }
 
     function devtoolsTable(container, rows) {
@@ -207,7 +241,7 @@
         tr.append(td);
         table.append(tr);
       }
-      container.append(table);
+      const wrap = document.createElement('div'); wrap.className = 'table-wrap'; wrap.append(table); container.append(wrap);
     }
 
     async function loadStatus() {
@@ -220,6 +254,10 @@
       if (!r.ok) { msg.textContent = await r.text(); return; }
       const data = await r.json();
       msg.textContent = '✅ Betöltve.';
+      document.getElementById('countTemp').textContent = data.banned24h.length;
+      document.getElementById('countDevices').textContent = (data.bannedDevices || []).length;
+      document.getElementById('countDevtools').textContent = (data.devtoolsAttempts || []).length;
+      document.getElementById('countPermanent').textContent = data.bannedPermanent.length;
       document.getElementById('status').textContent =
         'Verzió: ' + data.version +
         ' · Futásidő: ' + Math.floor(data.uptimeSeconds / 60) + ' perc' +
@@ -251,7 +289,7 @@
         );
         table.append(tr);
       }
-      visitorsDiv.append(table);
+      const visitorsWrap = document.createElement('div'); visitorsWrap.className = 'table-wrap'; visitorsWrap.append(table); visitorsDiv.append(visitorsWrap);
     }
 
     document.getElementById('loadBtn').addEventListener('click', loadStatus);

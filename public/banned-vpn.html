@@ -2,14 +2,32 @@
 <html lang="hu">
 <head>
   <meta charset="UTF-8">
-  <title>VPN Tiltva</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SZABY | VPN tiltva</title>
   <style>
-    body { background: #222; color: orange; text-align: center; font-family: sans-serif; padding-top: 50px; }
-    h1 { font-size: 3em; }
+    :root { color-scheme:dark; --accent:#f59e0b; }
+    * { box-sizing:border-box; }
+    body { min-height:100svh; margin:0; display:grid; place-items:center; padding:18px; background:radial-gradient(circle at 85% 0,rgba(255,48,79,.14),transparent 34%),radial-gradient(circle at 0 90%,rgba(103,232,249,.08),transparent 32%),#030304; color:#f7f7f8; font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+    .card { width:min(680px,100%); padding:34px; border:1px solid rgba(255,255,255,.14); border-radius:30px; background:linear-gradient(145deg,rgba(255,255,255,.06),rgba(255,255,255,.018)); box-shadow:0 30px 90px rgba(0,0,0,.55); }
+    .brand { display:flex; justify-content:space-between; gap:14px; margin-bottom:42px; font-weight:950; letter-spacing:.16em; }
+    .brand span:last-child { color:#b7bbc4; font-size:.68rem; letter-spacing:.2em; }
+    .icon { display:grid; width:68px; height:68px; place-items:center; margin-bottom:24px; border:1px solid color-mix(in srgb,var(--accent) 55%,transparent); border-radius:21px; background:color-mix(in srgb,var(--accent) 13%,transparent); color:var(--accent); font-size:2rem; font-weight:950; }
+    .eyebrow { margin:0 0 12px; color:var(--accent); font-size:.7rem; font-weight:950; letter-spacing:.24em; }
+    h1 { margin:0; font-size:clamp(2.3rem,8vw,4.6rem); line-height:.98; letter-spacing:-.045em; }
+    p { color:#b7bbc4; font-size:1.02rem; line-height:1.7; }
+    .remaining { margin:24px 0 0; padding:16px; border:1px solid rgba(255,255,255,.12); border-radius:18px; background:rgba(0,0,0,.32); color:#fff; font-weight:900; }
+    .reason { color:#fecdd3; font-weight:800; }
+    .button { display:inline-flex; margin-top:18px; padding:14px 20px; border-radius:999px; background:#fff; color:#000; font-weight:950; text-decoration:none; }
+    @media (max-width:560px) { .card{padding:24px 20px;border-radius:25px} .brand{margin-bottom:32px} }
   </style>
 </head>
 <body>
-  <h1>⚠ VPN vagy Proxy használata tiltott</h1>
-  <p>Kérlek kapcsold ki a VPN-t, majd próbáld újra.</p>
+  <main class="card">
+    <div class="brand"><span>SZABY</span><span>BIZTONSÁGI RENDSZER</span></div>
+    <div class="icon">⚠</div>
+    <p class="eyebrow">VPN / PROXY ÉSZLELVE</p>
+    <h1>VPN használata tiltott</h1>
+    <p>Kapcsold ki a VPN-t, proxyt vagy Tor kapcsolatot, majd próbáld újra.</p>
+  </main>
 </body>
 </html>

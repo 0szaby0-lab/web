@@ -5583,7 +5583,7 @@ app.use((req, res, next) => {
   // Kivételek: HTML oldalak, healthz, admin, heartbeat végpont, favicon.
   if (req.path === '/' || req.path === '/healthz' ||
       req.path === '/admin' || req.path.startsWith('/admin/') ||
-      req.path === '/api/presence' || lowerPath === 'favicon.ico' ||
+      req.path === '/api/presence' || lowerPath === 'favicon.ico' || lowerPath === 'favicon.svg' ||
       lowerPath.endsWith('.html')) return next();
 
   if (isSensitivePath(cleanPath)) {

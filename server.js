@@ -5829,6 +5829,113 @@ process.on('unhandledRejection', err => {
   console.error('Kezeletlen promise hiba (a szerver fut tovább):', err?.message || err);
 });
 
+
+// Turso tartós mentés: tiltások, eszközök, számlálók és látogatók
+// újraindítás után is megmaradnak. A token csak Render env-ben van.
+const TURSO_DATABASE_URL = (process.env.M_TURSO_DATABASE_URL || '').trim();
+const TURSO_AUTH_TOKEN = (process.env.N_TURSO_AUTH_TOKEN || '').trim();
+let tursoLastSnapshotHash = '';
+function tursoEnabled() { return !!(TURSO_DATABASE_URL && TURSO_AUTH_TOKEN); }
+async function tursoExecute(sql, args = []) {
+  const base = TURSO_DATABASE_URL.replace(/^libsql:\/\//, 'https://').replace(/\/$/, '');
+  const response = await axios.post(base + '/v2/pipeline', {
+    requests: [
+      { type: 'execute', stmt: { sql, args: args.map(value => ({ type: 'text', value: String(value) })) } },
+      { type: 'close' }
+    ]
+  }, {
+    timeout: 10000,
+    headers: { Authorization: 'Bearer ' + TURSO_AUTH_TOKEN, 'Content-Type': 'application/json' }
+  });
+  const result = response.data && response.data.results && response.data.results[0];
+  if (!result || result.type === 'error') {
+    throw new Error((result && result.error && result.error.message) || 'Turso hiba');
+  }
+  return result.response && result.response.result;
+}
+function serializeStateValue(value) {
+  if (value instanceof Set) return { __set: [...value].map(serializeStateValue) };
+  if (value instanceof Map) return { __map: [...value.entries()].map(([k, v]) => [k, serializeStateValue(v)]) };
+  if (Array.isArray(value)) return value.map(serializeStateValue);
+  if (value && typeof value === 'object') {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) out[k] = serializeStateValue(v);
+    return out;
+  }
+  return value;
+}
+function deserializeStateValue(value) {
+  if (Array.isArray(value)) return value.map(deserializeStateValue);
+  if (value && typeof value === 'object') {
+    if (Array.isArray(value.__set)) return new Set(value.__set.map(deserializeStateValue));
+    if (Array.isArray(value.__map)) return new Map(value.__map.map(([k, v]) => [k, deserializeStateValue(v)]));
+    const out = {};
+    for (const [k, v] of Object.entries(value)) out[k] = deserializeStateValue(v);
+    return out;
+  }
+  return value;
+}
+function persistentSnapshot() {
+  return serializeStateValue({
+    bannedIPs: [...bannedIPs.entries()],
+    bannedDevices: [...bannedDevices.entries()],
+    permanentBannedIPs: [...permanentBannedIPs],
+    badCombAttempts: [...badCombAttempts.entries()],
+    devtoolsAttemptRecords: [...devtoolsAttemptRecords.entries()],
+    counterData,
+    recentVisitors,
+    learnedDeviceProfiles: [...learnedDeviceProfiles.entries()],
+    learnedProfileSeq
+  });
+}
+async function savePersistentState() {
+  if (!tursoEnabled()) return;
+  const json = JSON.stringify(persistentSnapshot());
+  const hash = crypto.createHash('sha256').update(json).digest('hex');
+  if (hash === tursoLastSnapshotHash) return;
+  await tursoExecute(
+    "INSERT INTO szaby_state(key,value,updated_at) VALUES('main',?,datetime('now')) " +
+    "ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at",
+    [json]);
+  tursoLastSnapshotHash = hash;
+}
+async function loadPersistentState() {
+  if (!tursoEnabled()) return;
+  await tursoExecute(
+    'CREATE TABLE IF NOT EXISTS szaby_state(key TEXT PRIMARY KEY,value TEXT NOT NULL,updated_at TEXT)');
+  const result = await tursoExecute("SELECT value FROM szaby_state WHERE key='main'");
+  const row = result && result.rows && result.rows[0];
+  const cell = row && row[0];
+  const json = cell && (cell.value !== undefined ? cell.value : cell);
+  if (!json) return;
+  const state = deserializeStateValue(JSON.parse(json));
+  const now = Date.now();
+  bannedIPs.clear();
+  for (const [ip, ban] of state.bannedIPs || []) if (ban.until > now) bannedIPs.set(ip, ban);
+  bannedDevices.clear();
+  for (const [key, entry] of state.bannedDevices || []) {
+    if (entry.permanent || entry.until > now) bannedDevices.set(key, entry);
+  }
+  permanentBannedIPs = new Set(state.permanentBannedIPs || []);
+  badCombAttempts.clear();
+  for (const [key, value] of state.badCombAttempts || []) badCombAttempts.set(key, value);
+  devtoolsAttemptRecords.clear(); devtoolsAttemptIndex.clear();
+  for (const [id, record] of state.devtoolsAttemptRecords || []) {
+    devtoolsAttemptRecords.set(id, record);
+    for (const ip of record.ips || []) devtoolsAttemptIndex.set('ip:' + ip, id);
+    for (const hash of record.sessionHashes || []) devtoolsAttemptIndex.set('session:' + hash, id);
+    for (const hash of record.deviceIdHashes || []) devtoolsAttemptIndex.set('device:' + hash, id);
+  }
+  if (state.counterData) counterData = state.counterData;
+  recentVisitors.length = 0;
+  if (Array.isArray(state.recentVisitors)) recentVisitors.push(...state.recentVisitors.slice(-50));
+  learnedDeviceProfiles.clear();
+  for (const [id, profile] of state.learnedDeviceProfiles || []) learnedDeviceProfiles.set(id, profile);
+  learnedProfileSeq = Number(state.learnedProfileSeq || learnedDeviceProfiles.size || 0);
+  tursoLastSnapshotHash = crypto.createHash('sha256').update(json).digest('hex');
+  console.log('💾 Turso mentés betöltve: tiltások és számlálók visszaállítva.');
+}
+
 // ==========================================
 // INDÍTÁS
 // ==========================================
@@ -5836,7 +5943,13 @@ if (require.main === module) {
   checkEnv();
   proxyAutoRefillEnabled = true;
   proxyPool = loadProxiesFromFile();
-  app.listen(PORT, () => console.log(`Szerver elindult: http://localhost:${PORT}`));
+  loadPersistentState().catch(e => console.error('Turso betöltési hiba:', e.message))
+    .finally(() => {
+      app.listen(PORT, () => console.log(`Szerver elindult: http://localhost:${PORT}`));
+      setInterval(() => {
+        savePersistentState().catch(e => console.error('Turso mentési hiba:', e.message));
+      }, 15000).unref?.();
+    });
   // Proxy lista első frissítése indulás után, utána ütemezetten.
   setTimeout(() => {
     refreshProxyPool('indulási frissítés').catch(e => console.error('Proxy frissítési hiba:', e.message));

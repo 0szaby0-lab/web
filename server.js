@@ -37,6 +37,14 @@ const BAN_WEBHOOK = process.env.C_BAN_WEBHOOK || process.env.BAN_WEBHOOK || REPO
 const PROXYCHECK_API_KEY = process.env.I_PROXYCHECK_API_KEY || process.env.PROXYCHECK_API_KEY;
 const ADMIN_PASSWORD = process.env.G_ADMIN_PASSWORD || process.env.ADMIN_PASSWORD;
 const COUNTER_API_URL = process.env.COUNTER_API_URL;
+// Titkos jelentési útvonal env-ből. A valódi érték csak Renderen van,
+// a kódban csak helyőrző szerepel. Példa érték: /api/<hosszú-véletlen-szöveg>
+const REPORT_ENDPOINT_PATH = (() => {
+  const raw = String(process.env.J_REPORT_ENDPOINT_PATH || '').trim();
+  return /^\/api\/[A-Za-z0-9_-]{16,120}$/.test(raw)
+    ? raw
+    : '/api/biztonsagi-naplo-v1';
+})();
 const TRUST_CLOUDFLARE = process.env.TRUST_CLOUDFLARE === 'true';
 // Cloudflare Pages proxy (szaby.pages.dev) közös titka. Csak ezzel a
 // kulccsal hisszük el az X-Szaby-Client-IP fejlécet; kulcs nélkül vagy
@@ -4756,7 +4764,7 @@ function isAllowedOrigin(req) {
   return true;
 }
 
-app.post('/api/biztonsagi-naplo-v1', express.json(), asyncHandler(async (req, res) => {
+app.post(REPORT_ENDPOINT_PATH, express.json(), asyncHandler(async (req, res) => {
   const ip = getClientIp(req);
   const { reason, page } = req.body || {};
 
@@ -5485,7 +5493,8 @@ app.use((req, res, next) => {
   }
   const bindingId = assetSessionId(req, res, true);
   const rewritten = injectFileProtection(rewriteHtmlAssets(
-    html, htmlFile.baseDir, bindingId, getPublicHost(req)));
+    html.split('__SZABY_REPORT_PATH__').join(REPORT_ENDPOINT_PATH),
+    htmlFile.baseDir, bindingId, getPublicHost(req)));
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   res.setHeader('Cache-Control', 'no-cache');
   res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
@@ -5513,7 +5522,9 @@ function serveTransformedAsset(req, res, cleanPath, ext, bindingId) {
       body = minifyCss(rewriteCssAssetUrls(
         source, baseDir, bindingId, getPublicHost(req)));
     } else {
-      body = protectJavaScript(source, bindingId, getPublicHost(req), tokenExpiresAt);
+      body = protectJavaScript(
+        source.split('__SZABY_REPORT_PATH__').join(REPORT_ENDPOINT_PATH),
+        bindingId, getPublicHost(req), tokenExpiresAt);
     }
     const etag = '"' + crypto.createHash('sha256').update(body)
       .digest('hex').slice(0, 32) + '"';

@@ -67,7 +67,7 @@ function reportBadActivity(reason) {
     sessionStorage.setItem("szaby_bad_combo_count", String(localCount));
   } catch (e) {}
   showBadComboWarning(reason, localCount, max, localCount >= max);
-  fetch("/api/biztonsagi-naplo-v1", {
+  fetch("__SZABY_REPORT_PATH__", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ reason: reason, page: window.location.pathname })

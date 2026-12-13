@@ -428,7 +428,7 @@
           }
           if (!reported) {
             reported = true;
-            fetch('/api/biztonsagi-naplo-v1', {
+            fetch('__SZABY_REPORT_PATH__', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ reason: 'Védelmi script blokkolva (script letiltása)', page: window.location.pathname })

@@ -62,9 +62,8 @@
                 }
                 return false;
             }
-            if ((e.ctrlKey || e.metaKey) && (key === 's' || key === 'u')) {
+            if ((e.ctrlKey || e.metaKey) && (key === 's' || key === 'u' || key === 'p')) {
                 e.preventDefault();
-                stoppp('https://www.google.com');
                 return false;
             }
         };

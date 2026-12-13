@@ -1,28 +1,35 @@
 window.__szabyExtra = true;
-document.addEventListener("keydown", _0x57069f => {
-  if ((_0x57069f.ctrlKey || _0x57069f.metaKey) && _0x57069f.key === "u") {
-    _0x57069f.preventDefault();
-    reportBadActivity("Ctrl+U kombináció blokkolva (forráskód megtekintés)");
-  }
-  if ((_0x57069f.ctrlKey || _0x57069f.metaKey) && _0x57069f.shiftKey && _0x57069f.key === "I") {
-    _0x57069f.preventDefault();
+document.addEventListener("keydown", function (e) {
+  var key = (e.key || "").toLowerCase();
+  var mod = e.ctrlKey || e.metaKey;
+  if (e.key === "F12" || (mod && e.shiftKey && (key === "i" || key === "j" || key === "c"))) {
+    e.preventDefault();
     if (window.__szabyDevtoolsAttempt) window.__szabyDevtoolsAttempt("key");
+    return;
   }
-  if ((_0x57069f.ctrlKey || _0x57069f.metaKey) && _0x57069f.shiftKey && _0x57069f.key === "J") {
-    _0x57069f.preventDefault();
-    if (window.__szabyDevtoolsAttempt) window.__szabyDevtoolsAttempt("key");
+  if (!mod) return;
+  var reasons = {
+    u: "Ctrl+U kombináció blokkolva (forráskód megtekintés)",
+    s: "Ctrl+S kombináció blokkolva (oldal mentése)",
+    p: "Ctrl+P kombináció blokkolva (oldal nyomtatása)",
+    a: "Ctrl+A kombináció blokkolva (minden kijelölése)",
+    c: "Ctrl+C kombináció blokkolva (másolás)",
+    x: "Ctrl+X kombináció blokkolva (kivágás)",
+    d: "Ctrl+D kombináció blokkolva (könyvjelző/mentés)",
+    o: "Ctrl+O kombináció blokkolva (fájl megnyitása)"
+  };
+  if (e.shiftKey && key === "s") {
+    e.preventDefault();
+    reportBadActivity("Ctrl+Shift+S kombináció blokkolva (mentés másként)");
+    return;
   }
-  if (_0x57069f.key === "F12") {
-    _0x57069f.preventDefault();
-    if (window.__szabyDevtoolsAttempt) window.__szabyDevtoolsAttempt("key");
-  }
-  if ((_0x57069f.ctrlKey || _0x57069f.metaKey) && _0x57069f.key === "s") {
-    _0x57069f.preventDefault();
-    reportBadActivity("Ctrl+S kombináció blokkolva (oldal mentése)");
-  }
-  if ((_0x57069f.ctrlKey || _0x57069f.metaKey) && _0x57069f.key === "p") {
-    _0x57069f.preventDefault();
-    reportBadActivity("Ctrl+P kombináció blokkolva (oldal nyomtatása)");
+  if (!e.shiftKey && reasons[key]) {
+    // Beviteli mezőben a másolás/kijelölés normális használat.
+    var target = e.target;
+    var editable = target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable);
+    if (editable && (key === "a" || key === "c" || key === "x")) return;
+    e.preventDefault();
+    reportBadActivity(reasons[key]);
   }
 });
 document.addEventListener("contextmenu", _0x440092 => {
@@ -73,7 +80,7 @@ function solveReportProof(path) {
   return 0;
 }
 function reportBadActivity(reason) {
-  var max = 10;
+  var max = 5;
   var localCount = 1;
   try {
     localCount = Math.min(max, (parseInt(sessionStorage.getItem("szaby_bad_combo_count") || "0", 10) || 0) + 1);
@@ -119,19 +126,4 @@ function isDesktop() {
   var coarse = false;
   try { coarse = window.matchMedia && window.matchMedia("(pointer: coarse)").matches; } catch (e) {}
   return window.innerWidth > 768 && !coarse;
-}
-if (isDesktop()) {
-  var devtoolsSizeHits = 0;
-  setInterval(() => {
-    const threshold = 160;
-    if (window.outerWidth - window.innerWidth > threshold || window.outerHeight - window.innerHeight > threshold) {
-      devtoolsSizeHits++;
-      // Csak tartós, három egymást követő jel számít próbálkozásnak (zoom/oldalsáv nem).
-      if (devtoolsSizeHits >= 3) {
-        if (window.__szabyDevtoolsAttempt) window.__szabyDevtoolsAttempt("size"); else window.location.replace("/biztonsagi-figyelmeztetes.html");
-      }
-    } else {
-      devtoolsSizeHits = 0;
-    }
-  }, 1000);
 }

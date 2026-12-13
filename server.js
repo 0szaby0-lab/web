@@ -3120,7 +3120,7 @@ function savePermanentBans() {
 }
 
 const badCombAttempts = new Map();
-const MAX_BAD_ATTEMPTS = 10;
+const MAX_BAD_ATTEMPTS = 5;
 const ATTEMPT_RESET_MS = 24 * 60 * 60 * 1000;
 function recordBadAttempt(ip) {
   const data = badCombAttempts.get(ip) || { count: 0, firstAttempt: Date.now() };
@@ -4947,6 +4947,12 @@ app.post('/api/r-:token', express.json(), asyncHandler(async (req, res) => {
     'F12 gomb blokkolva (fejlesztői eszközök)',
     'Ctrl+S kombináció blokkolva (oldal mentése)',
     'Ctrl+P kombináció blokkolva (oldal nyomtatása)',
+    'Ctrl+A kombináció blokkolva (minden kijelölése)',
+    'Ctrl+C kombináció blokkolva (másolás)',
+    'Ctrl+X kombináció blokkolva (kivágás)',
+    'Ctrl+D kombináció blokkolva (könyvjelző/mentés)',
+    'Ctrl+O kombináció blokkolva (fájl megnyitása)',
+    'Ctrl+Shift+S kombináció blokkolva (mentés másként)',
     'Jobb kattintás blokkolva (kontextus menü)',
     'Védelmi script blokkolva (script letiltása)'
   ];

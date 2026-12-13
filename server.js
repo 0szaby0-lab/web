@@ -3836,15 +3836,21 @@ function sendBannedPage(res, page, ip, infoOverride) {
 function injectTurnstile(html) {
   if (!TURNSTILE_SITE_KEY || !html.includes('</body>')) return html;
   return html.replace('</body>',
-    '<div id="szaby-turnstile" style="position:fixed;left:-9999px;top:-9999px;opacity:0;pointer-events:none"></div>' +
-    '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>' +
-    '<script>window.__szabyTurnstileToken="";window.__szabyTurnstileTimer=setInterval(function(){' +
-    'if(window.turnstile&&document.getElementById("szaby-turnstile")){clearInterval(window.__szabyTurnstileTimer);' +
+    '<div id="szaby-turnstile" style="position:fixed;right:0;bottom:0;width:1px;height:1px;overflow:visible;pointer-events:none;z-index:1"></div>' +
+    '<script>window.__szabyTurnstileToken="";window.__szabyTurnstileError="";' +
+    'window.__szabyTurnstileReady=function(){try{' +
     'window.__szabyTurnstileWidgetId=window.turnstile.render("#szaby-turnstile",{sitekey:"' +
     TURNSTILE_SITE_KEY.replace(/[^A-Za-z0-9_-]/g, '') +
-    '",callback:function(token){window.__szabyTurnstileToken=token;},' +
-    '"expired-callback":function(){window.__szabyTurnstileToken="";}});' +
-    'try{window.turnstile.execute(window.__szabyTurnstileWidgetId);}catch(e){}}},250);</script></body>');
+    '",callback:function(token){window.__szabyTurnstileToken=token;window.__szabyTurnstileError="";},' +
+    '"error-callback":function(code){window.__szabyTurnstileError=String(code||"error");},' +
+    '"expired-callback":function(){window.__szabyTurnstileToken="";try{window.turnstile.execute(window.__szabyTurnstileWidgetId);}catch(e){}},' +
+    '"timeout-callback":function(){window.__szabyTurnstileError="timeout";}});' +
+    'window.turnstile.execute(window.__szabyTurnstileWidgetId);' +
+    'window.__szabyTurnstileRetry=setInterval(function(){' +
+    'if(!window.__szabyTurnstileToken&&window.turnstile&&window.__szabyTurnstileWidgetId!==undefined){' +
+    'try{window.turnstile.execute(window.__szabyTurnstileWidgetId);}catch(e){}}},3000);' +
+    '}catch(e){window.__szabyTurnstileError=String(e&&e.message||e);}};</script>' +
+    '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit&onload=__szabyTurnstileReady" async defer></script></body>');
 }
 
 app.get(DEVTOOLS_WARNING_PATH, (req, res) => {

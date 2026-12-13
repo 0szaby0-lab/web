@@ -5234,26 +5234,45 @@ function minifyCss(css) {
 // böngészőbe viszont XOR + base64 csomag megy, amit egy kis betöltő
 // futtat. Ez nem titkosítás a szó szoros értelmében (a böngészőnek
 // futtatnia kell), de a kód nem olvasható/másolható közvetlenül.
-function protectJavaScript(code) {
+function protectJavaScript(code, bindingId = '', host = '', expiresAt = 0) {
   const source = String(code);
   if (/(^|\n)\s*(import|export)\s/.test(source)) return source;
   const bytes = Buffer.from(source, 'utf8');
-  const key = crypto.createHash('sha256').update(bytes).digest()
-    .subarray(0, 16);
+  const expiry = expiresAt || (Date.now() + 10 * 60 * 1000);
+  const key = crypto.createHmac('sha256', String(bindingId || 'szaby'))
+    .update(bytes).update(String(expiry)).digest().subarray(0, 32);
   const encoded = Buffer.alloc(bytes.length);
   for (let i = 0; i < bytes.length; i++) {
-    encoded[i] = bytes[i] ^ key[i % key.length];
+    encoded[i] = bytes[i] ^ key[i % key.length] ^ ((i * 31) & 255);
   }
   const base64 = encoded.toString('base64');
   const chunks = [];
-  for (let i = 0; i < base64.length; i += 120) {
-    chunks.push(JSON.stringify(base64.slice(i, i + 120)));
+  for (let i = 0; i < base64.length; i += 96) {
+    chunks.push(JSON.stringify(base64.slice(i, i + 96)));
   }
-  return '/* SZABY védett kód */(function(){var _d=[' + chunks.join(',') +
-    '].join(""),_k=[' + [...key].join(',') +
-    '],_b=atob(_d),_u=new Uint8Array(_b.length);' +
-    'for(var _i=0;_i<_b.length;_i++)_u[_i]=_b.charCodeAt(_i)^_k[_i%_k.length];' +
-    '(0,eval)(new TextDecoder("utf-8").decode(_u));})();';
+  let checksum = 2166136261;
+  for (const byte of bytes) {
+    checksum ^= byte;
+    checksum = Math.imul(checksum, 16777619) >>> 0;
+  }
+  const allowedHosts = [...new Set([
+    'szaby.pages.dev',
+    'weboldalam-sz4by.onrender.com',
+    'szaby.eu.org',
+    'localhost',
+    '127.0.0.1',
+    String(host || '').toLowerCase()
+  ].filter(Boolean))];
+  return '/* SZABY védett kód */(function(){' +
+    'var _h=' + JSON.stringify(allowedHosts) + ',_e=' + expiry + ';' +
+    'if(_h.indexOf(location.hostname.toLowerCase())<0||Date.now()>_e)return;' +
+    'var _d=[' + chunks.join(',') + '].join(""),_k=[' + [...key].join(',') + '],' +
+    '_b=atob(_d),_u=new Uint8Array(_b.length),_c=2166136261;' +
+    'for(var _i=0;_i<_b.length;_i++){_u[_i]=_b.charCodeAt(_i)^_k[_i%_k.length]^((_i*31)&255);' +
+    '_c^=_u[_i];_c=Math.imul(_c,16777619)>>>0;}' +
+    'if(_c!==' + checksum + ')return;' +
+    'var _s=new TextDecoder("utf-8").decode(_u);_d="";_b="";_k=[];' +
+    '(0,eval)(_s);_s="";})();';
 }
 
 const FILE_PROTECTION_STYLE = [
@@ -5483,9 +5502,7 @@ function serveTransformedAsset(req, res, cleanPath, ext, bindingId) {
     return false;
   }
   const tokenExpiresAt = Number(String(req.query.st || '').split('.')[1]) || 0;
-  const cacheKey = ext === '.css'
-    ? `${cleanPath}|${bindingId}|${tokenExpiresAt}`
-    : `${cleanPath}|${bindingId}`;
+  const cacheKey = `${cleanPath}|${bindingId}|${tokenExpiresAt}`;
   let cached = transformedAssetCache.get(cacheKey);
   if (!cached || cached.mtimeMs !== stat.mtimeMs || cached.size !== stat.size) {
     const source = fs.readFileSync(filePath, 'utf8');
@@ -5495,7 +5512,7 @@ function serveTransformedAsset(req, res, cleanPath, ext, bindingId) {
       body = minifyCss(rewriteCssAssetUrls(
         source, baseDir, bindingId, getPublicHost(req)));
     } else {
-      body = protectJavaScript(source);
+      body = protectJavaScript(source, bindingId, getPublicHost(req), tokenExpiresAt);
     }
     const etag = '"' + crypto.createHash('sha256').update(body)
       .digest('hex').slice(0, 32) + '"';

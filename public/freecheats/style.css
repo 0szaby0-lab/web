@@ -153,3 +153,37 @@ footer { background:#050506 !important; }
     main h2 { font-size:4.4rem !important; }
     #gamesGrid { gap:14px !important; }
 }
+
+
+/* SZABY HUB v3: eltérő, soros elrendezés */
+main > div:first-child {
+    position:relative; overflow:hidden;
+    padding:34px; border:1px solid rgba(255,255,255,.13); border-radius:32px;
+    background:linear-gradient(145deg,rgba(255,255,255,.06),rgba(255,255,255,.018));
+}
+main > div:first-child::after {
+    content:"HUB"; position:absolute; right:-8px; bottom:-42px;
+    color:transparent; -webkit-text-stroke:1px rgba(255,255,255,.11);
+    font-family:'Space Grotesk',sans-serif; font-size:8rem; font-weight:700;
+    letter-spacing:-.06em; pointer-events:none;
+}
+main > div:first-child > * { position:relative; z-index:1; }
+#gamesGrid { grid-template-columns:1fr !important; }
+#gamesGrid .glass-card {
+    display:grid; grid-template-columns:minmax(260px,42%) minmax(0,1fr);
+    min-height:230px;
+}
+#gamesGrid .glass-card > div:first-child { height:auto !important; min-height:230px; }
+#gamesGrid .glass-card > div:last-child {
+    display:flex; flex-direction:column; justify-content:center; padding:28px !important;
+}
+#gamesGrid h3 { font-size:clamp(1.7rem,4vw,2.5rem) !important; }
+@media (min-width:1100px) {
+    #gamesGrid { grid-template-columns:repeat(2,minmax(0,1fr)) !important; }
+}
+@media (max-width:700px) {
+    main > div:first-child { padding:24px 20px; border-radius:27px; }
+    #gamesGrid .glass-card { grid-template-columns:1fr; }
+    #gamesGrid .glass-card > div:first-child { min-height:190px; }
+    #gamesGrid .glass-card > div:last-child { padding:20px !important; }
+}

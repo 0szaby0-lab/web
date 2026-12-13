@@ -72,13 +72,51 @@
       .control-column { position:static; }
       .quick-nav { top:8px; }
     }
+  
+    /* Login + dashboard v3 */
+    .login-view { min-height:calc(100svh - 44px); display:grid; place-items:center; }
+    .login-view[hidden], .app-view[hidden] { display:none !important; }
+    .login-card { position:relative; width:min(560px,100%); overflow:hidden; padding:34px; border:1px solid var(--line); border-radius:32px; background:linear-gradient(145deg,rgba(255,255,255,.065),rgba(255,255,255,.018)); box-shadow:0 34px 100px rgba(0,0,0,.58); }
+    .login-card::after { content:"SZABY"; position:absolute; right:-14px; bottom:-34px; color:transparent; -webkit-text-stroke:1px rgba(255,255,255,.12); font-size:6.4rem; font-weight:950; letter-spacing:-.06em; pointer-events:none; }
+    .login-card > * { position:relative; z-index:1; }
+    .login-brand { display:flex; align-items:center; gap:11px; margin-bottom:44px; font-weight:950; letter-spacing:.14em; }
+    .login-brand small { display:block; margin-top:2px; color:var(--muted); font-size:.62rem; letter-spacing:.18em; }
+    .login-card h1 { font-size:clamp(3.4rem,13vw,5.8rem); }
+    .login-button { min-height:56px; border-radius:999px; background:#fff; color:#000; font-size:1rem; }
+    .login-meta { display:flex; justify-content:space-between; gap:12px; margin-top:24px; color:var(--muted); font-size:.72rem; font-weight:900; letter-spacing:.1em; text-transform:uppercase; }
+    .topbar { position:sticky; top:12px; z-index:20; }
+    .logout-btn { width:auto; margin:0; padding:9px 13px; border-radius:999px; font-size:.8rem; }
+    .dashboard { grid-template-columns:minmax(300px,360px) minmax(0,1fr); }
+    .hero h1 { font-size:clamp(2.5rem,5vw,3.7rem); }
+    .summary { grid-template-columns:repeat(4,minmax(0,1fr)); }
+    @media (max-width:640px) {
+      .login-view { min-height:calc(100svh - 24px); }
+      .login-card { padding:25px 21px; border-radius:27px; }
+      .login-brand { margin-bottom:34px; }
+      .live { display:none; }
+    }
   </style>
 </head>
 <body>
-  <div class="wrap">
+  <section id="loginView" class="login-view admin-login-v3">
+    <div class="login-card">
+      <div class="login-brand"><span class="brand-mark">S</span><span>SZABY<small>ADMIN PANEL</small></span></div>
+      <p class="eyebrow">ZÁRT RENDSZER // BELÉPÉS</p>
+      <h1>ADMIN<br><span class="outline">BELÉPÉS</span></h1>
+      <p class="lead">Add meg az admin jelszót. A vezérlőpult csak sikeres bejelentkezés után nyílik meg.</p>
+      <form id="loginForm">
+        <label for="loginPassword">Admin jelszó</label>
+        <input id="loginPassword" type="password" autocomplete="current-password" placeholder="••••••••••••" required>
+        <button class="login-button" type="submit">Belépés a panelbe</button>
+        <div id="loginMsg" class="msg" role="status"></div>
+      </form>
+      <div class="login-meta"><span>● Védelem aktív</span><span>Csak admin</span></div>
+    </div>
+  </section>
+  <div class="wrap app-view" id="appView" hidden>
     <header class="topbar">
       <div class="brand"><span class="brand-mark">S</span><span>SZABY<small>ADMIN PANEL</small></span></div>
-      <span class="live">● RENDSZER AKTÍV</span>
+      <span class="live">● RENDSZER AKTÍV</span><button id="logoutBtn" class="logout-btn" type="button">Kilépés</button>
     </header>
     <section class="summary" aria-label="Összesítés">
       <div><strong id="countTemp">–</strong><span>Ideiglenes tiltás</span></div>
@@ -93,8 +131,7 @@
       <h1>ADMIN <span class="outline">PANEL</span></h1>
       <p class="lead">Tiltások, eszközök, DevTools-próbálkozások és utolsó látogatók egy helyen.</p>
       <form id="adminForm">
-        <label>Admin jelszó</label>
-        <input name="password" id="password" type="password" placeholder="Admin jelszó" required>
+        <input name="password" id="password" type="hidden">
         <label>IP cím</label>
         <input name="ip" placeholder="1.2.3.4">
         <div class="row">
@@ -106,7 +143,7 @@
           <button class="btn-success" type="submit" data-action="permanent-unban">IP VÉGLEGES FELOLDÁS</button>
         </div>
       </form>
-      <button id="loadBtn" type="button">Listák betöltése (tiltottak + látogatók)</button>
+      <button id="loadBtn" type="button">Adatok frissítése</button>
       <div class="msg" id="msg"></div>
     </div>
 
@@ -123,7 +160,7 @@
         <input id="adminSearch" class="admin-search" type="search" placeholder="IP, eszköz, oldal vagy város...">
     <div class="card" id="statusCard">
       <h2>Állapot</h2>
-      <div id="status" class="muted">Add meg a jelszót, és nyomd meg a „Listák betöltése” gombot.</div>
+      <div id="status" class="muted">Bejelentkezés után az adatok automatikusan betöltődnek.</div>
     </div>
 
     <div class="card" id="tempCard">
@@ -295,7 +332,7 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ password: passwordInput.value })
       });
-      if (!r.ok) { msg.textContent = await r.text(); return; }
+      if (!r.ok) { msg.textContent = await r.text(); return false; }
       const data = await r.json();
       msg.textContent = '✅ Betöltve.';
       document.getElementById('countTemp').textContent = data.banned24h.length;
@@ -317,7 +354,7 @@
 
       const visitorsDiv = document.getElementById('visitors');
       visitorsDiv.textContent = '';
-      if (!data.visitors.length) { visitorsDiv.textContent = 'Még nincs látogató.'; return; }
+      if (!data.visitors.length) { visitorsDiv.textContent = 'Még nincs látogató.'; filterAdminRows(); return true; }
       const table = document.createElement('table');
       const head = document.createElement('tr');
       head.append(el('th', 'Idő'), el('th', 'IP'), el('th', 'Oldal'), el('th', 'Hely'), el('th', 'VPN'));
@@ -345,6 +382,49 @@
     }
     document.getElementById('adminSearch').addEventListener('input', filterAdminRows);
     document.getElementById('loadBtn').addEventListener('click', loadStatus);
+
+    const loginView = document.getElementById('loginView');
+    const appView = document.getElementById('appView');
+    const loginForm = document.getElementById('loginForm');
+    const loginPassword = document.getElementById('loginPassword');
+    const loginMsg = document.getElementById('loginMsg');
+
+    async function tryLogin(password, silent) {
+      passwordInput.value = password;
+      if (!silent) loginMsg.textContent = 'Bejelentkezés...';
+      const ok = await loadStatus();
+      if (ok) {
+        sessionStorage.setItem('szaby_admin_password', password);
+        loginView.hidden = true;
+        appView.hidden = false;
+        loginMsg.textContent = '';
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      } else {
+        passwordInput.value = '';
+        sessionStorage.removeItem('szaby_admin_password');
+        loginView.hidden = false;
+        appView.hidden = true;
+        if (!silent) loginMsg.textContent = 'Hibás jelszó vagy a szerver nem érhető el.';
+      }
+      return ok;
+    }
+
+    loginForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      await tryLogin(loginPassword.value, false);
+    });
+
+    document.getElementById('logoutBtn').addEventListener('click', () => {
+      sessionStorage.removeItem('szaby_admin_password');
+      passwordInput.value = '';
+      loginPassword.value = '';
+      appView.hidden = true;
+      loginView.hidden = false;
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+
+    const savedPassword = sessionStorage.getItem('szaby_admin_password');
+    if (savedPassword) tryLogin(savedPassword, true);
   </script>
 </body>
 </html>

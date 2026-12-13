@@ -236,3 +236,39 @@ main > div:first-child > * { position:relative; z-index:1; }
     .hub-toolbar { grid-template-columns:1fr; }
     .hub-count { padding:2px 4px; }
 }
+
+
+/* HUB V4: kezdőoldal-szintű átalakítás */
+main { padding-top:42px !important; }
+main h2 { font-size:clamp(4.6rem,11vw,9rem) !important; line-height:.86 !important; letter-spacing:-.06em; }
+.hub-stats-v4 {
+    display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; margin:0 0 14px;
+}
+.hub-stats-v4 div {
+    min-height:112px; padding:18px; border:1px solid rgba(255,255,255,.13); border-radius:24px;
+    background:linear-gradient(145deg,rgba(255,255,255,.06),rgba(255,255,255,.015));
+}
+.hub-stats-v4 strong { display:block; font-size:2.2rem; line-height:1; }
+.hub-stats-v4 span { display:block; margin-top:10px; color:#b7bbc4; font-size:.78rem; font-weight:800; }
+.hub-marquee {
+    overflow:hidden; margin-bottom:14px; padding:13px 18px;
+    border:1px solid rgba(255,255,255,.12); border-radius:18px;
+    color:#d7dae0; font-size:.74rem; font-weight:950; letter-spacing:.18em; white-space:nowrap;
+}
+.hub-toolbar { position:sticky; top:92px; z-index:40; backdrop-filter:blur(18px); }
+#gamesGrid { grid-template-columns:repeat(3,minmax(0,1fr)) !important; }
+#gamesGrid .glass-card { display:flex !important; flex-direction:column; border-radius:28px !important; }
+#gamesGrid .glass-card > div:first-child { min-height:250px !important; }
+#gamesGrid .glass-card > div:last-child { flex:1; padding:22px !important; }
+@media (max-width:980px) {
+    #gamesGrid { grid-template-columns:repeat(2,minmax(0,1fr)) !important; }
+    .hub-stats-v4 { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
+@media (max-width:640px) {
+    main { padding:28px 14px 54px !important; }
+    main h2 { font-size:clamp(4.2rem,22vw,6.5rem) !important; }
+    .hub-stats-v4 div { min-height:96px; padding:15px; border-radius:21px; }
+    .hub-toolbar { top:86px; }
+    #gamesGrid { grid-template-columns:1fr !important; }
+    #gamesGrid .glass-card > div:first-child { min-height:230px !important; }
+}

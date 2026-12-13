@@ -102,7 +102,8 @@ img, a {
         border-radius: 50%;
         background: radial-gradient(circle, rgba(255,255,255,0.12), transparent 68%);
         pointer-events: none;
-        transform: translate(-50%, -50%);
+        transform: translate3d(-100px, -100px, 0) translate(-50%, -50%);
+        will-change: transform;
         transition: width 160ms ease, height 160ms ease, border-color 160ms ease;
     }
     #custom-cursor::after {

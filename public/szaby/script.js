@@ -1,8 +1,15 @@
 const cursor = document.getElementById("custom-cursor");
-document.addEventListener("mousemove", _0x26145b => {
-  cursor.style.left = _0x26145b.clientX + "px";
-  cursor.style.top = _0x26145b.clientY + "px";
-});
+let cursorX = -100, cursorY = -100, cursorFrame = 0;
+document.addEventListener("mousemove", event => {
+  cursorX = event.clientX;
+  cursorY = event.clientY;
+  if (!cursorFrame) {
+    cursorFrame = requestAnimationFrame(() => {
+      cursor.style.transform = `translate3d(${cursorX}px, ${cursorY}px, 0) translate(-50%, -50%)`;
+      cursorFrame = 0;
+    });
+  }
+}, { passive: true });
 document.addEventListener("mousedown", () => cursor.classList.add("clicking"));
 document.addEventListener("mouseup", () => cursor.classList.remove("clicking"));
 document.querySelectorAll("a, button, input").forEach(_0x536370 => {
@@ -24,11 +31,12 @@ const initSpace = () => {
   const _0x13b1a7 = new THREE.WebGLRenderer({
     alpha: true
   });
+  _0x13b1a7.setPixelRatio(1);
   _0x13b1a7.setSize(window.innerWidth, window.innerHeight);
   _0x1efd5d.appendChild(_0x13b1a7.domElement);
   const _0xa28ac6 = new THREE.BufferGeometry();
   const _0x1c6849 = [];
-  for (let _0x4dd4e4 = 0; _0x4dd4e4 < 18000; _0x4dd4e4++) {
+  for (let _0x4dd4e4 = 0; _0x4dd4e4 < 5400; _0x4dd4e4++) {
     _0x1c6849.push((Math.random() - 0.5) * 600);
   }
   _0xa28ac6.setAttribute("position", new THREE.Float32BufferAttribute(_0x1c6849, 3));
@@ -38,10 +46,13 @@ const initSpace = () => {
   });
   const _0x3f40ee = new THREE.Points(_0xa28ac6, _0x4ab27c);
   _0x1ba050.add(_0x3f40ee);
-  function _0x55e52d() {
+  let lastStarFrame = 0;
+  function _0x55e52d(now = 0) {
     requestAnimationFrame(_0x55e52d);
+    if (document.hidden || now - lastStarFrame < 33) return;
+    lastStarFrame = now;
     const _0x4ed9fd = _0xa28ac6.attributes.position.array;
-    for (let _0x580835 = 0; _0x580835 < 6000; _0x580835++) {
+    for (let _0x580835 = 0; _0x580835 < 1800; _0x580835++) {
       _0x4ed9fd[_0x580835 * 3 + 2] += 2;
       if (_0x4ed9fd[_0x580835 * 3 + 2] > 50) {
         _0x4ed9fd[_0x580835 * 3 + 2] = -400;

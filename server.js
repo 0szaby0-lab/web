@@ -5674,11 +5674,32 @@ app.use((req, res, next) => {
     const gateHtml = '<!DOCTYPE html><html lang="hu"><head><meta charset="UTF-8">' +
       '<meta name="viewport" content="width=device-width, initial-scale=1.0">' +
       '<title>SZABY | Biztonsági ellenőrzés</title><link rel="icon" href="/favicon.svg">' +
-      '<style>body{margin:0;min-height:100svh;display:grid;place-items:center;background:#030304;color:#fff;font-family:system-ui,sans-serif;text-align:center;padding:24px}h1{font-size:28px;letter-spacing:.08em}p{color:#aaa}</style></head>' +
-      '<body><main><h1>SZABY</h1><p>Biztonsági ellenőrzés folyamatban...</p><div id="szaby-turnstile"></div></main>' +
+      '<style>' +
+      '*{box-sizing:border-box}body{margin:0;min-height:100svh;display:grid;place-items:center;overflow:hidden;background:radial-gradient(circle at 85% 0,rgba(255,48,79,.2),transparent 38%),radial-gradient(circle at 0 100%,rgba(255,255,255,.09),transparent 34%),#030304;color:#fff;font-family:Inter,system-ui,-apple-system,sans-serif;padding:22px}' +
+      '.card{position:relative;width:min(520px,100%);padding:34px;border:1px solid rgba(255,255,255,.15);border-radius:34px;background:linear-gradient(145deg,rgba(255,255,255,.075),rgba(255,255,255,.02));box-shadow:0 34px 90px rgba(0,0,0,.62);overflow:hidden}' +
+      '.card:after{content:"SZABY";position:absolute;right:-12px;bottom:-34px;font-size:7rem;font-weight:950;letter-spacing:-.08em;color:transparent;-webkit-text-stroke:1px rgba(255,255,255,.09);pointer-events:none}' +
+      '.brand{display:flex;align-items:center;gap:13px;margin-bottom:34px}.mark{display:grid;place-items:center;width:52px;height:52px;border-radius:16px;background:#fff;color:#000;font-size:1.45rem;font-weight:950}.brand strong{display:block;letter-spacing:.16em}.brand small{color:#9ca3af;letter-spacing:.24em;font-size:.64rem;font-weight:800}' +
+      '.eyebrow{color:#ff8fa3;font-size:.72rem;font-weight:950;letter-spacing:.24em}h1{margin:12px 0 16px;font-size:clamp(2.7rem,11vw,4.6rem);line-height:.9;letter-spacing:-.06em}h1 span{display:block;color:transparent;-webkit-text-stroke:1.5px #fff}' +
+      '.lead{position:relative;z-index:1;color:#c7cbd3;line-height:1.7;margin:0 0 26px}.lead strong{color:#fff}' +
+      '.status{position:relative;z-index:1;display:flex;gap:15px;align-items:center;padding:18px;border:1px solid rgba(255,255,255,.13);border-radius:22px;background:rgba(0,0,0,.34)}' +
+      '.ring{flex:0 0 auto;width:46px;height:46px;border-radius:50%;border:4px solid rgba(255,255,255,.16);border-top-color:#ff304f;animation:spin .85s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}' +
+      '.status strong{display:block;margin-bottom:4px}.status p{margin:0;color:#9ca3af;font-size:.9rem;line-height:1.5}' +
+      '.bar{position:relative;z-index:1;height:7px;margin-top:20px;border-radius:999px;background:rgba(255,255,255,.13);overflow:hidden}.bar i{display:block;height:100%;width:38%;border-radius:999px;background:linear-gradient(90deg,#fff,#ff304f);animation:load 1.5s ease-in-out infinite alternate}@keyframes load{to{width:88%}}' +
+      '.meta{position:relative;z-index:1;display:flex;justify-content:space-between;gap:14px;margin-top:22px;color:#8b919c;font-size:.72rem;font-weight:900;letter-spacing:.16em}.dot{display:inline-block;width:8px;height:8px;margin-right:8px;border-radius:50%;background:#34d399;box-shadow:0 0 14px #34d399}' +
+      '@media(max-width:560px){.card{padding:26px 22px;border-radius:28px}.brand{margin-bottom:26px}}' +
+      '</style></head><body><main class="card">' +
+      '<div class="brand"><span class="mark">S</span><span><strong>SZABY</strong><small>SECURITY SYSTEM</small></span></div>' +
+      '<div class="eyebrow">ZÁRT RENDSZER // ELLENŐRZÉS</div>' +
+      '<h1>BIZTONSÁGI<span>ELLENŐRZÉS</span></h1>' +
+      '<p class="lead">Azért történik ez, hogy kiszűrjük a <strong>botokat, automatizált támadásokat és visszaéléseket</strong>, mielőtt belépnél. Nem kell semmit tenned, az ellenőrzés automatikusan lefut néhány másodperc alatt.</p>' +
+      '<div class="status"><span class="ring" id="gateRing"></span><div><strong id="gateTitle">Ellenőrzés folyamatban...</strong><p id="gateText">A böngésződ hitelesítése történik. Kérlek, ne zárd be ezt az oldalt.</p></div></div>' +
+      '<div class="bar"><i id="gateBar"></i></div><div id="szaby-turnstile"></div>' +
+      '<div class="meta"><span><i class="dot"></i>VÉDELEM AKTÍV</span><span>CSAK VALÓDI LÁTOGATÓK</span></div>' +
+      '</main>' +
       '<script>window.__szabyTurnstileReady=function(){window.turnstile.render("#szaby-turnstile",{sitekey:"' +
       TURNSTILE_SITE_KEY.replace(/[^A-Za-z0-9_-]/g, '') +
-      '",callback:function(token){fetch("/api/turnstile-entry",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({token:token})}).then(function(r){if(r.ok)location.reload();});}});window.turnstile.execute();};</script>' +
+      '",callback:function(token){document.getElementById("gateTitle").textContent="Ellenőrzés sikeres";document.getElementById("gateText").textContent="Belépés engedélyezve, az oldal betöltődik...";document.getElementById("gateBar").style.width="100%";fetch("/api/turnstile-entry",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({token:token})}).then(function(r){if(r.ok)location.reload();else{document.getElementById("gateTitle").textContent="Az ellenőrzés nem sikerült";document.getElementById("gateText").textContent="Frissítsd az oldalt, és próbáld újra.";}});},' +
+      '"error-callback":function(){document.getElementById("gateTitle").textContent="Az ellenőrzés megakadt";document.getElementById("gateText").textContent="Ellenőrizd az internetkapcsolatot, majd frissítsd az oldalt.";}});window.turnstile.execute();};</script>' +
       '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit&onload=__szabyTurnstileReady" async defer></script></body></html>';
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.setHeader('Cache-Control', 'no-store');

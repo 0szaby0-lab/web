@@ -110,3 +110,46 @@ footer { background:#050506 !important; border-top-color:rgba(255,255,255,.1) !i
     background:#080809 !important; border-color:rgba(255,255,255,.16) !important;
     box-shadow:0 30px 90px rgba(0,0,0,.65) !important;
 }
+
+
+/* SZABY HUB v2: fekete editorial rendszer */
+body {
+    background:
+      radial-gradient(circle at 88% -8%, rgba(255,48,79,.13), transparent 32%),
+      radial-gradient(circle at 0 28%, rgba(103,232,249,.07), transparent 30%),
+      #030304;
+}
+nav { height:auto !important; }
+nav > div { height:76px !important; }
+.hub-brand-mark {
+    display:grid; width:40px; height:40px; place-items:center;
+    border-radius:13px; background:#fff; color:#000; font-weight:950;
+}
+.hub-brand-mark.small { width:28px; height:28px; border-radius:9px; font-size:.8rem; }
+.hub-outline { color:transparent; -webkit-text-stroke:1.5px #fff; }
+main { padding-top:54px !important; }
+main h2 {
+    font-family:'Space Grotesk',sans-serif;
+    font-size:clamp(4.2rem,11vw,8.5rem) !important;
+    line-height:.88 !important; letter-spacing:-.055em;
+}
+.category-btn { border-radius:999px !important; }
+.category-btn.active { background:#fff !important; color:#000 !important; }
+#gamesGrid { gap:18px !important; }
+#gamesGrid .glass-card {
+    border-radius:28px !important;
+    background:linear-gradient(145deg,rgba(255,255,255,.06),rgba(255,255,255,.018));
+}
+#gamesGrid .glass-card:hover { transform:translateY(-6px); border-color:rgba(255,255,255,.38); }
+#gamesGrid img { filter:grayscale(.35) contrast(1.08); }
+#gamesGrid .glass-card:hover img { filter:grayscale(0) contrast(1.05); }
+#gamesGrid h3 { font-size:1.35rem !important; letter-spacing:-.02em; }
+#gamesGrid .glass-card:hover h3 { color:#fff !important; }
+#warningPopup > div { border-radius:30px !important; }
+#downloadModal > div:last-child { border-radius:30px !important; }
+footer { background:#050506 !important; }
+@media (max-width:640px) {
+    main { padding:34px 16px 48px !important; }
+    main h2 { font-size:4.4rem !important; }
+    #gamesGrid { gap:14px !important; }
+}

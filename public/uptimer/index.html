@@ -19,6 +19,12 @@
     .reason { color:#fecdd3; font-weight:800; }
     .button { display:inline-flex; margin-top:18px; padding:14px 20px; border-radius:999px; background:#fff; color:#000; font-weight:950; text-decoration:none; }
     @media (max-width:560px) { .card{padding:24px 20px;border-radius:25px} .brand{margin-bottom:32px} }
+  
+    /* editorial-status-v2 */
+    .card { position:relative; overflow:hidden; }
+    .card::after { content:"404"; position:absolute; right:-8px; bottom:-38px; color:transparent; -webkit-text-stroke:1px rgba(255,255,255,.12); font-size:7rem; font-weight:950; letter-spacing:-.06em; pointer-events:none; }
+    .card > * { position:relative; z-index:1; }
+    h1 { text-transform:uppercase; }
   </style>
 </head>
 <body>

@@ -43,6 +43,35 @@
     .small-btn { width:auto; margin:0; padding:8px 11px; border-radius:999px; background:#fff; color:#000; font-size:.76rem; white-space:nowrap; }
     .muted { color:var(--muted); line-height:1.6; }
     @media (max-width:640px) { body{padding:12px 10px 30px} .card,.hero{padding:19px;border-radius:23px} .summary{grid-template-columns:repeat(2,minmax(0,1fr))} .row{grid-template-columns:1fr 1fr} button{padding:13px 8px;font-size:.86rem} .brand small{display:none} }
+  
+    /* Dashboard v2 */
+    .wrap { width:min(1180px,100%); }
+    .dashboard { display:grid; grid-template-columns:minmax(320px,390px) minmax(0,1fr); gap:14px; align-items:start; }
+    .control-column { position:sticky; top:16px; }
+    .control-column .card { margin-bottom:0; }
+    .hero { padding:26px 24px; overflow:hidden; position:relative; }
+    .hero::after { content:"SZABY"; position:absolute; right:-8px; bottom:-24px; color:transparent; -webkit-text-stroke:1px rgba(255,255,255,.13); font-size:5.4rem; font-weight:950; letter-spacing:-.05em; pointer-events:none; }
+    h1 { font-size:clamp(2.7rem,6vw,4.2rem); }
+    .summary div { position:relative; overflow:hidden; background:linear-gradient(145deg,rgba(255,255,255,.07),rgba(255,255,255,.018)); }
+    .summary div::before { content:""; position:absolute; inset:0 auto 0 0; width:3px; background:#fff; }
+    .summary div:nth-child(2)::before { background:var(--cyan); }
+    .summary div:nth-child(3)::before { background:#f59e0b; }
+    .summary div:nth-child(4)::before { background:var(--red); }
+    .quick-nav { position:sticky; top:16px; z-index:5; display:flex; gap:8px; margin-bottom:10px; padding:8px; overflow-x:auto; border:1px solid var(--line); border-radius:999px; background:rgba(5,5,6,.86); backdrop-filter:blur(16px); scrollbar-width:none; }
+    .quick-nav::-webkit-scrollbar { display:none; }
+    .quick-nav a { flex:0 0 auto; padding:9px 13px; border-radius:999px; color:var(--muted); font-size:.8rem; font-weight:900; text-decoration:none; }
+    .quick-nav a:hover { background:#fff; color:#000; }
+    .search-label { margin-top:4px; }
+    .admin-search { margin-bottom:14px; border-radius:999px; background:rgba(255,255,255,.045); }
+    .list-column .card { scroll-margin-top:82px; }
+    .list-column h2 { display:flex; align-items:center; gap:10px; font-size:1.18rem; }
+    .list-column h2::before { content:""; width:9px; height:9px; border-radius:50%; background:#fff; box-shadow:0 0 0 5px rgba(255,255,255,.07); }
+    tbody tr:hover, table tr:hover { background:rgba(255,255,255,.035); }
+    @media (max-width:860px) {
+      .dashboard { grid-template-columns:1fr; }
+      .control-column { position:static; }
+      .quick-nav { top:8px; }
+    }
   </style>
 </head>
 <body>
@@ -57,6 +86,8 @@
       <div><strong id="countDevtools">–</strong><span>DevTools rekord</span></div>
       <div><strong id="countPermanent">–</strong><span>Végleges tiltás</span></div>
     </section>
+    <div class="dashboard dashboard-layout-v2">
+      <aside class="control-column">
     <div class="card hero">
       <p class="eyebrow">VEZÉRLŐPULT // BIZTONSÁG</p>
       <h1>ADMIN <span class="outline">PANEL</span></h1>
@@ -79,34 +110,47 @@
       <div class="msg" id="msg"></div>
     </div>
 
-    <div class="card">
+      </aside>
+      <section class="list-column">
+        <nav class="quick-nav" aria-label="Admin részek">
+          <a href="#statusCard">Állapot</a>
+          <a href="#tempCard">Tiltások</a>
+          <a href="#deviceCard">Eszközök</a>
+          <a href="#devtoolsCard">DevTools</a>
+          <a href="#visitorsCard">Látogatók</a>
+        </nav>
+        <label class="search-label" for="adminSearch">Keresés a listákban</label>
+        <input id="adminSearch" class="admin-search" type="search" placeholder="IP, eszköz, oldal vagy város...">
+    <div class="card" id="statusCard">
       <h2>Állapot</h2>
       <div id="status" class="muted">Add meg a jelszót, és nyomd meg a „Listák betöltése” gombot.</div>
     </div>
 
-    <div class="card">
+    <div class="card" id="tempCard">
       <h2>Tiltott IP-k (24/48 órás)</h2>
       <div id="banned24h" class="muted">–</div>
     </div>
 
-    <div class="card">
+    <div class="card" id="deviceCard">
       <h2>Tiltott eszközök (másik IP-ről sem léphetnek be)</h2>
       <div id="bannedDevices" class="muted">–</div>
     </div>
 
-    <div class="card">
+    <div class="card" id="devtoolsCard">
       <h2>DevTools próbálkozások (5 = 24 órás, 10 = végleges tiltás)</h2>
       <div id="devtoolsAttempts" class="muted">–</div>
     </div>
 
-    <div class="card">
+    <div class="card" id="permanentCard">
       <h2>Véglegesen tiltott IP-k</h2>
       <div id="bannedPermanent" class="muted">–</div>
     </div>
 
-    <div class="card">
+    <div class="card" id="visitorsCard">
       <h2>Utolsó látogatók</h2>
       <div id="visitors" class="muted">–</div>
+    </div>
+      </section>
     </div>
   </div>
 
@@ -292,6 +336,14 @@
       const visitorsWrap = document.createElement('div'); visitorsWrap.className = 'table-wrap'; visitorsWrap.append(table); visitorsDiv.append(visitorsWrap);
     }
 
+    function filterAdminRows() {
+      const query = document.getElementById('adminSearch').value.trim().toLowerCase();
+      document.querySelectorAll('.list-column table tr').forEach((row, index) => {
+        if (row.querySelector('th')) { row.style.display = ''; return; }
+        row.style.display = !query || row.textContent.toLowerCase().includes(query) ? '' : 'none';
+      });
+    }
+    document.getElementById('adminSearch').addEventListener('input', filterAdminRows);
     document.getElementById('loadBtn').addEventListener('click', loadStatus);
   </script>
 </body>

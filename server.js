@@ -5506,10 +5506,8 @@ function protectJavaScript(code, bindingId = '', host = '', expiresAt = 0) {
   try {
     return JavaScriptObfuscator.obfuscate(loaderCode, {
       compact: true,
-      controlFlowFlattening: true,
-      controlFlowFlatteningThreshold: 0.75,
-      deadCodeInjection: true,
-      deadCodeInjectionThreshold: 0.3,
+      controlFlowFlattening: false,
+      deadCodeInjection: false,
       identifierNamesGenerator: 'hexadecimal',
       renameGlobals: false,
       selfDefending: false,
@@ -5519,8 +5517,8 @@ function protectJavaScript(code, bindingId = '', host = '', expiresAt = 0) {
       stringArrayThreshold: 1,
       splitStrings: true,
       splitStringsChunkLength: 6,
-      transformObjectKeys: true,
-      unicodeEscapeSequence: true
+      transformObjectKeys: false,
+      unicodeEscapeSequence: false
     }).getObfuscatedCode();
   } catch (e) {
     return loaderCode;

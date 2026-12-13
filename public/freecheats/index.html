@@ -20,7 +20,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
     <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
 
-    <link rel="stylesheet" href="/freecheats/style.css?v=20261213-black-hub3">
+    <link rel="stylesheet" href="/freecheats/style.css?v=20261213-black-hub4">
 
     <script>
         // === VÉDELEM: téves átirányítás nélkül ===
@@ -166,6 +166,23 @@
                 <button onclick="filterGames('RDR2', this)" class="category-btn px-5 py-2 rounded-lg text-sm font-medium text-gray-400 hover:text-white">RDR2</button>
             </div>
         </div>
+        <section id="hubToolbar" class="hub-toolbar" aria-label="Hub keresés és szűrés">
+            <label class="hub-search">
+                <span>Keresés</span>
+                <input id="gameSearch" type="search" placeholder="Játék, funkció vagy verzió...">
+            </label>
+            <label class="hub-sort">
+                <span>Rendezés</span>
+                <select id="gameSort">
+                    <option value="featured">Kiemelt sorrend</option>
+                    <option value="az">Név A–Z</option>
+                    <option value="za">Név Z–A</option>
+                    <option value="features">Legtöbb funkció</option>
+                </select>
+            </label>
+            <button id="favoritesOnly" class="hub-fav-filter" type="button" aria-pressed="false">♡ Kedvencek</button>
+            <strong id="gameCount" class="hub-count">–</strong>
+        </section>
         <div id="gamesGrid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8"></div>
     </main>
 

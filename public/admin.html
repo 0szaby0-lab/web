@@ -95,6 +95,25 @@
       .login-brand { margin-bottom:34px; }
       .live { display:none; }
     }
+  
+    select { width:100%; padding:14px 15px; border:1px solid var(--line); border-radius:16px; background:#050506; color:#fff; font:inherit; }
+    .insight-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; }
+    .insight-grid div { padding:15px; border:1px solid var(--line); border-radius:18px; background:rgba(0,0,0,.3); }
+    .insight-grid strong { display:block; overflow:hidden; font-size:1.35rem; text-overflow:ellipsis; white-space:nowrap; }
+    .insight-grid span { display:block; margin-top:6px; color:var(--muted); font-size:.7rem; font-weight:850; letter-spacing:.07em; text-transform:uppercase; }
+    .visitor-chart { display:flex; align-items:flex-end; gap:7px; height:118px; margin:20px 0 8px; padding:14px; border:1px solid var(--line); border-radius:20px; background:rgba(0,0,0,.3); }
+    .chart-bar { display:flex; flex:1; min-width:0; height:100%; flex-direction:column; align-items:center; justify-content:flex-end; gap:7px; }
+    .chart-bar i { display:block; width:100%; min-height:4px; border-radius:999px 999px 4px 4px; background:linear-gradient(180deg,#fff,#6b7280); }
+    .chart-bar span { color:var(--muted); font-size:.62rem; font-weight:800; }
+    .admin-tools { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:14px; }
+    .admin-tools button { margin:0; }
+    .auto-refresh { display:flex; grid-column:1/-1; align-items:center; gap:9px; margin:2px 0 0; text-transform:none; letter-spacing:0; font-size:.88rem; }
+    .auto-refresh input { width:20px; height:20px; accent-color:#fff; }
+    .activity-title { margin-top:24px; }
+    .activity-feed { display:flex; flex-direction:column; gap:8px; }
+    .activity-item { display:flex; justify-content:space-between; gap:14px; padding:12px 13px; border:1px solid rgba(255,255,255,.09); border-radius:15px; background:rgba(0,0,0,.26); color:#e5e7eb; }
+    .activity-item time { flex:0 0 auto; color:var(--muted); font-size:.78rem; }
+    @media (max-width:640px) { .insight-grid{grid-template-columns:repeat(2,minmax(0,1fr))} .admin-tools{grid-template-columns:1fr} }
   </style>
 </head>
 <body>
@@ -134,9 +153,20 @@
         <input name="password" id="password" type="hidden">
         <label>IP cím</label>
         <input name="ip" placeholder="1.2.3.4">
+        <label>Tiltás ideje</label>
+        <select name="durationHours" id="durationHours">
+          <option value="1">1 óra</option>
+          <option value="6">6 óra</option>
+          <option value="24" selected>24 óra</option>
+          <option value="48">48 óra</option>
+          <option value="168">7 nap</option>
+          <option value="720">30 nap</option>
+        </select>
+        <label>Tiltás oka (nem kötelező)</label>
+        <input name="reason" maxlength="120" placeholder="Pl. szabályszegés">
         <div class="row">
-          <button class="btn-danger" type="submit" data-action="ban">IP BAN 24h</button>
-          <button class="btn-success" type="submit" data-action="unban">IP UNBAN 24h</button>
+          <button class="btn-danger" type="submit" data-action="ban">Tiltás indítása</button>
+          <button class="btn-success" type="submit" data-action="unban">Tiltás feloldása</button>
         </div>
         <div class="row">
           <button class="btn-danger" type="submit" data-action="permanent-ban">IP VÉGLEGES BAN</button>
@@ -158,6 +188,24 @@
         </nav>
         <label class="search-label" for="adminSearch">Keresés a listákban</label>
         <input id="adminSearch" class="admin-search" type="search" placeholder="IP, eszköz, oldal vagy város...">
+    <div class="card admin-features-v4" id="insightsCard">
+      <h2>Élő áttekintés</h2>
+      <div class="insight-grid">
+        <div><strong id="insightVisitors">–</strong><span>Utolsó látogatások</span></div>
+        <div><strong id="insightUnique">–</strong><span>Egyedi IP</span></div>
+        <div><strong id="insightVpn">–</strong><span>VPN jelzés</span></div>
+        <div><strong id="insightTopPage">–</strong><span>Legnézettebb oldal</span></div>
+      </div>
+      <div id="visitorChart" class="visitor-chart" aria-label="Látogatások óránként"></div>
+      <div class="admin-tools">
+        <button id="exportBtn" type="button">Adatok exportálása</button>
+        <button id="copySummaryBtn" type="button">Összesítés másolása</button>
+        <label class="auto-refresh"><input id="autoRefresh" type="checkbox" checked> Automatikus frissítés 30 mp</label>
+      </div>
+      <p class="muted" id="lastUpdated">Még nincs frissítve.</p>
+      <h2 class="activity-title">Legutóbbi események</h2>
+      <div id="activityFeed" class="activity-feed muted">Bejelentkezés után jelenik meg.</div>
+    </div>
     <div class="card" id="statusCard">
       <h2>Állapot</h2>
       <div id="status" class="muted">Bejelentkezés után az adatok automatikusan betöltődnek.</div>
@@ -195,6 +243,8 @@
     const form = document.getElementById('adminForm');
     const msg = document.getElementById('msg');
     const passwordInput = document.getElementById('password');
+    let lastAdminData = null;
+    let autoRefreshTimer = null;
 
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -334,6 +384,8 @@
       });
       if (!r.ok) { msg.textContent = await r.text(); return false; }
       const data = await r.json();
+      lastAdminData = data;
+      renderInsights(data);
       msg.textContent = '✅ Betöltve.';
       document.getElementById('countTemp').textContent = data.banned24h.length;
       document.getElementById('countDevices').textContent = (data.bannedDevices || []).length;
@@ -373,6 +425,61 @@
       const visitorsWrap = document.createElement('div'); visitorsWrap.className = 'table-wrap'; visitorsWrap.append(table); visitorsDiv.append(visitorsWrap);
     }
 
+    function renderInsights(data) {
+      const visitors = data.visitors || [];
+      document.getElementById('insightVisitors').textContent = visitors.length;
+      document.getElementById('insightUnique').textContent = new Set(visitors.map(v => v.ip)).size;
+      document.getElementById('insightVpn').textContent = visitors.filter(v => v.vpn).length;
+      const pageCounts = {};
+      visitors.forEach(v => { pageCounts[v.page || '/'] = (pageCounts[v.page || '/'] || 0) + 1; });
+      const topPage = Object.entries(pageCounts).sort((a,b) => b[1] - a[1])[0];
+      document.getElementById('insightTopPage').textContent = topPage ? topPage[0] : '–';
+      document.getElementById('lastUpdated').textContent = 'Utolsó frissítés: ' + new Date().toLocaleTimeString();
+
+      const chart = document.getElementById('visitorChart');
+      chart.textContent = '';
+      const now = new Date();
+      const buckets = Array.from({ length: 12 }, (_, i) => {
+        const d = new Date(now.getTime() - (11 - i) * 3600000);
+        return { label: String(d.getHours()).padStart(2,'0'), count: 0, hour: d.getHours(), day: d.getDate() };
+      });
+      visitors.forEach(v => {
+        const d = new Date(v.time);
+        const bucket = buckets.find(b => b.hour === d.getHours() && b.day === d.getDate());
+        if (bucket) bucket.count++;
+      });
+      const max = Math.max(1, ...buckets.map(b => b.count));
+      buckets.forEach(bucket => {
+        const wrap = document.createElement('div'); wrap.className = 'chart-bar';
+        wrap.title = bucket.label + ':00 · ' + bucket.count + ' látogatás';
+        const bar = document.createElement('i'); bar.style.height = Math.max(4, bucket.count / max * 76) + 'px';
+        const label = document.createElement('span'); label.textContent = bucket.label;
+        wrap.append(bar, label); chart.append(wrap);
+      });
+
+      const events = [];
+      visitors.slice(0, 8).forEach(v => events.push({ at: v.time, text: 'Látogatás · ' + v.ip + ' · ' + (v.page || '/') + (v.vpn ? ' · VPN' : '') }));
+      (data.devtoolsAttempts || []).forEach(r => events.push({ at: r.lastAt, text: 'DevTools · ' + r.count + '/10 · ' + (r.ips || []).join(', ') }));
+      (data.banned24h || []).forEach(r => events.push({ at: r.until, text: 'Aktív tiltás · ' + r.ip + (r.reason ? ' · ' + r.reason : '') }));
+      events.sort((a,b) => new Date(b.at) - new Date(a.at));
+      const feed = document.getElementById('activityFeed');
+      feed.textContent = '';
+      if (!events.length) { feed.textContent = 'Nincs esemény.'; return; }
+      events.slice(0, 10).forEach(event => {
+        const row = document.createElement('div'); row.className = 'activity-item';
+        const text = document.createElement('span'); text.textContent = event.text;
+        const time = document.createElement('time'); time.textContent = new Date(event.at).toLocaleString();
+        row.append(text, time); feed.append(row);
+      });
+    }
+
+    function setupAutoRefresh() {
+      clearInterval(autoRefreshTimer);
+      autoRefreshTimer = setInterval(() => {
+        if (!appView.hidden && document.getElementById('autoRefresh').checked) loadStatus();
+      }, 30000);
+    }
+
     function filterAdminRows() {
       const query = document.getElementById('adminSearch').value.trim().toLowerCase();
       document.querySelectorAll('.list-column table tr').forEach((row, index) => {
@@ -381,6 +488,26 @@
       });
     }
     document.getElementById('adminSearch').addEventListener('input', filterAdminRows);
+    document.getElementById('exportBtn').addEventListener('click', () => {
+      if (!lastAdminData) return;
+      const blob = new Blob([JSON.stringify(lastAdminData, null, 2)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'szaby-admin-export.json';
+      a.click();
+      URL.revokeObjectURL(a.href);
+    });
+    document.getElementById('copySummaryBtn').addEventListener('click', async () => {
+      if (!lastAdminData) return;
+      const text = 'SZABY admin összesítés\n' +
+        'Ideiglenes tiltás: ' + lastAdminData.banned24h.length + '\n' +
+        'Tiltott eszköz: ' + (lastAdminData.bannedDevices || []).length + '\n' +
+        'DevTools rekord: ' + (lastAdminData.devtoolsAttempts || []).length + '\n' +
+        'Végleges tiltás: ' + lastAdminData.bannedPermanent.length + '\n' +
+        'Összes látogatás: ' + lastAdminData.counter.totalVisits;
+      await navigator.clipboard.writeText(text);
+      msg.textContent = '✅ Összesítés másolva.';
+    });
     document.getElementById('loadBtn').addEventListener('click', loadStatus);
 
     const loginView = document.getElementById('loginView');
@@ -397,6 +524,7 @@
         sessionStorage.setItem('szaby_admin_password', password);
         loginView.hidden = true;
         appView.hidden = false;
+        setupAutoRefresh();
         loginMsg.textContent = '';
         window.scrollTo({ top: 0, behavior: 'smooth' });
       } else {

@@ -64,33 +64,93 @@ document.addEventListener("DOMContentLoaded", function () {
 function closeWarning() {
   document.getElementById("warningPopup").style.display = "none";
 }
-function renderGames(_0x37c37c) {
-  const _0x5c5520 = document.getElementById("gamesGrid");
-  if (!_0x5c5520) {
+let currentCategory = "ALL";
+let favoritesOnly = false;
+let hubFavorites = new Set();
+try {
+  hubFavorites = new Set(JSON.parse(localStorage.getItem("szaby_hub_favorites") || "[]"));
+} catch (e) {}
+
+function saveHubFavorites() {
+  try { localStorage.setItem("szaby_hub_favorites", JSON.stringify([...hubFavorites])); } catch (e) {}
+}
+
+function renderGames(category) {
+  if (category) currentCategory = category;
+  const grid = document.getElementById("gamesGrid");
+  if (!grid) return;
+  const query = (document.getElementById("gameSearch")?.value || "").trim().toLowerCase();
+  const sort = document.getElementById("gameSort")?.value || "featured";
+  let list = games.filter(game => currentCategory === "ALL" || game.category === currentCategory);
+  if (favoritesOnly) list = list.filter(game => hubFavorites.has(game.id));
+  if (query) {
+    list = list.filter(game => [game.title, game.version, game.description, game.category, ...(game.features || [])]
+      .join(" ").toLowerCase().includes(query));
+  }
+  if (sort === "az") list = [...list].sort((a,b) => a.title.localeCompare(b.title, "hu"));
+  if (sort === "za") list = [...list].sort((a,b) => b.title.localeCompare(a.title, "hu"));
+  if (sort === "features") list = [...list].sort((a,b) => (b.features || []).length - (a.features || []).length);
+
+  const count = document.getElementById("gameCount");
+  if (count) count.textContent = list.length + " találat";
+  grid.innerHTML = "";
+  if (!list.length) {
+    grid.innerHTML = '<div class="hub-empty"><strong>Nincs találat</strong><span>Próbálj másik keresést vagy kapcsold ki a kedvencek szűrőt.</span></div>';
     return;
   }
-  _0x5c5520.innerHTML = "";
-  const _0x4f493c = _0x37c37c === "ALL" ? games : games.filter(_0x4762c7 => _0x4762c7.category === _0x37c37c);
-  _0x4f493c.forEach((_0x335bd6, _0x154d02) => {
-    const _0xaf1878 = document.createElement("div");
-    _0xaf1878.className = "glass-card rounded-2xl overflow-hidden cursor-pointer group fade-in-up";
-    _0xaf1878.style.animationDelay = _0x154d02 * 0.1 + "s";
-    _0xaf1878.onclick = () => openModal(_0x335bd6.id);
-    let _0xf90a83 = _0x335bd6.features.map(_0xa92f53 => "<span class=\"text-[10px] font-bold px-2 py-1 rounded bg-white/5 text-gray-300 border border-white/5 flex items-center gap-1\"><i data-lucide=\"check\" class=\"w-3 h-3 text-emerald-500\"></i> " + _0xa92f53 + "</span>").join("");
-    _0xaf1878.innerHTML = "\n            <div class=\"relative h-52 overflow-hidden\">\n                <div class=\"absolute inset-0 bg-black/40 z-10 group-hover:bg-black/20 transition-colors\"></div>\n                <img src=\"" + _0x335bd6.image + "\" class=\"w-full h-full object-cover transform group-hover:scale-110 transition-transform duration-700\">\n                <div class=\"absolute top-3 left-3 z-20\"><span class=\"px-2 py-1 text-[10px] font-bold uppercase rounded border backdrop-blur-md " + _0x335bd6.statusColor + "\">" + _0x335bd6.status + "</span></div>\n                <div class=\"absolute inset-0 flex items-center justify-center z-20 opacity-0 group-hover:opacity-100 transition-opacity\"><div class=\"w-12 h-12 bg-white/10 backdrop-blur rounded-full flex items-center justify-center border border-white/20\"><i data-lucide=\"play\" class=\"w-5 h-5 text-white ml-1\"></i></div></div>\n            </div>\n            <div class=\"p-5\"><h3 class=\"text-xl font-bold text-white mb-1 group-hover:text-sky-400 transition-colors font-heading\">" + _0x335bd6.title + "</h3><p class=\"text-xs text-gray-500 font-mono mb-4\">" + _0x335bd6.version + "</p><div class=\"flex flex-wrap gap-2 mb-4\">" + _0xf90a83 + "</div></div>\n        ";
-    _0x5c5520.appendChild(_0xaf1878);
+  list.forEach((game, index) => {
+    const card = document.createElement("div");
+    card.className = "glass-card rounded-2xl overflow-hidden cursor-pointer group fade-in-up";
+    card.style.animationDelay = index * 0.08 + "s";
+    card.onclick = () => openModal(game.id);
+    const features = game.features.map(feature =>
+      '<span class="text-[10px] font-bold px-2 py-1 rounded bg-white/5 text-gray-300 border border-white/5 flex items-center gap-1"><i data-lucide="check" class="w-3 h-3 text-emerald-500"></i> ' + feature + '</span>'
+    ).join("");
+    const favorite = hubFavorites.has(game.id);
+    card.innerHTML =
+      '<div class="relative h-52 overflow-hidden">' +
+        '<div class="absolute inset-0 bg-black/40 z-10 group-hover:bg-black/20 transition-colors"></div>' +
+        '<img src="' + game.image + '" class="w-full h-full object-cover transform group-hover:scale-110 transition-transform duration-700">' +
+        '<div class="absolute top-3 left-3 z-20"><span class="px-2 py-1 text-[10px] font-bold uppercase rounded border backdrop-blur-md ' + game.statusColor + '">' + game.status + '</span></div>' +
+        '<button type="button" class="hub-favorite' + (favorite ? ' active' : '') + '" aria-label="Kedvenc">' + (favorite ? '♥' : '♡') + '</button>' +
+        '<div class="absolute inset-0 flex items-center justify-center z-20 opacity-0 group-hover:opacity-100 transition-opacity"><div class="w-12 h-12 bg-white/10 backdrop-blur rounded-full flex items-center justify-center border border-white/20"><i data-lucide="play" class="w-5 h-5 text-white ml-1"></i></div></div>' +
+      '</div>' +
+      '<div class="p-5"><p class="hub-card-category">' + game.category + '</p><h3 class="text-xl font-bold text-white mb-1 group-hover:text-sky-400 transition-colors font-heading">' + game.title + '</h3>' +
+      '<p class="text-xs text-gray-500 font-mono mb-4">' + game.version + '</p>' +
+      '<p class="hub-card-description">' + game.description + '</p>' +
+      '<div class="flex flex-wrap gap-2 mb-4">' + features + '</div>' +
+      '<span class="hub-open-label">Részletek és letöltés →</span></div>';
+    const favButton = card.querySelector(".hub-favorite");
+    favButton.onclick = event => {
+      event.stopPropagation();
+      if (hubFavorites.has(game.id)) hubFavorites.delete(game.id);
+      else hubFavorites.add(game.id);
+      saveHubFavorites();
+      renderGames();
+    };
+    grid.appendChild(card);
   });
-  if (typeof lucide !== "undefined") {
-    lucide.createIcons();
-  }
+  if (typeof lucide !== "undefined") lucide.createIcons();
 }
-function filterGames(_0x36cf99, _0x5edf21) {
-  document.querySelectorAll(".category-btn").forEach(_0x57f80 => {
-    _0x57f80.className = "category-btn px-5 py-2 rounded-lg text-sm font-medium text-gray-400 hover:text-white transition-all";
+function filterGames(category, button) {
+  document.querySelectorAll(".category-btn").forEach(btn => {
+    btn.className = "category-btn px-5 py-2 rounded-lg text-sm font-medium text-gray-400 hover:text-white transition-all";
   });
-  _0x5edf21.className = "category-btn active px-5 py-2 rounded-lg text-sm font-bold bg-white/10 text-white shadow-sm transition-all";
-  renderGames(_0x36cf99);
+  button.className = "category-btn active px-5 py-2 rounded-lg text-sm font-bold bg-white/10 text-white shadow-sm transition-all";
+  renderGames(category);
 }
+document.addEventListener("DOMContentLoaded", function () {
+  document.getElementById("gameSearch")?.addEventListener("input", () => renderGames());
+  document.getElementById("gameSort")?.addEventListener("change", () => renderGames());
+  const favFilter = document.getElementById("favoritesOnly");
+  favFilter?.addEventListener("click", () => {
+    favoritesOnly = !favoritesOnly;
+    favFilter.setAttribute("aria-pressed", String(favoritesOnly));
+    favFilter.classList.toggle("active", favoritesOnly);
+    favFilter.textContent = favoritesOnly ? "♥ Kedvencek" : "♡ Kedvencek";
+    renderGames();
+  });
+});
 function openModal(_0x47ebe9) {
   const _0x1f3543 = games.find(_0x3c6982 => _0x3c6982.id === _0x47ebe9);
   if (!_0x1f3543) {

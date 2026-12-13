@@ -4638,9 +4638,16 @@ app.get('/admin', (req, res) => {
 app.post('/admin/ban/form', express.urlencoded({ extended: true }), (req, res) => {
   if (!adminAuth(req, res)) return;
   const ip = normalizeIp(req.body.ip);
-  banIp(ip, BAN_DURATION_MS, 'Admin általi tiltás');
-  notifyBan({ ip, reason: 'Admin általi tiltás', duration: '24 óra' });
-  res.send('✅ IP tiltva 24 órára.');
+  const allowedHours = [1, 6, 24, 48, 168, 720];
+  const requestedHours = Number(req.body.durationHours);
+  const hours = allowedHours.includes(requestedHours) ? requestedHours : 24;
+  const customReason = String(req.body.reason || '').trim().slice(0, 120);
+  const reason = customReason || 'Admin általi tiltás';
+  const duration = hours >= 24 && hours % 24 === 0
+    ? `${hours / 24} nap` : `${hours} óra`;
+  banIp(ip, hours * 60 * 60 * 1000, reason);
+  notifyBan({ ip, reason, duration });
+  res.send(`✅ IP tiltva: ${duration}.`);
 });
 app.post('/admin/unban/form', express.urlencoded({ extended: true }), (req, res) => {
   if (!adminAuth(req, res)) return;

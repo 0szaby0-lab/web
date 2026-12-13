@@ -187,3 +187,52 @@ main > div:first-child > * { position:relative; z-index:1; }
     #gamesGrid .glass-card > div:first-child { min-height:190px; }
     #gamesGrid .glass-card > div:last-child { padding:20px !important; }
 }
+
+
+/* Hub kereső / rendezés / kedvencek */
+.hub-toolbar {
+    display:grid; grid-template-columns:minmax(220px,1fr) 220px auto auto;
+    align-items:end; gap:12px; margin:0 0 18px; padding:16px;
+    border:1px solid rgba(255,255,255,.13); border-radius:24px;
+    background:rgba(255,255,255,.035);
+}
+.hub-toolbar label span {
+    display:block; margin-bottom:7px; color:#b7bbc4;
+    font-size:.68rem; font-weight:900; letter-spacing:.14em; text-transform:uppercase;
+}
+.hub-toolbar input, .hub-toolbar select {
+    width:100%; min-height:50px; padding:12px 14px;
+    border:1px solid rgba(255,255,255,.14); border-radius:15px;
+    background:#050506; color:#fff; font:inherit; outline:none;
+}
+.hub-fav-filter {
+    min-height:50px; padding:12px 16px; border:1px solid rgba(255,255,255,.16);
+    border-radius:15px; background:rgba(255,255,255,.05); color:#fff; font-weight:900; cursor:pointer;
+}
+.hub-fav-filter.active { background:#fff; color:#000; }
+.hub-count { padding:14px 4px; color:#b7bbc4; white-space:nowrap; }
+.hub-favorite {
+    position:absolute; top:12px; right:12px; z-index:30;
+    display:grid; width:42px; height:42px; place-items:center;
+    border:1px solid rgba(255,255,255,.25); border-radius:50%;
+    background:rgba(0,0,0,.62); color:#fff; font-size:1.25rem; cursor:pointer;
+    backdrop-filter:blur(10px);
+}
+.hub-favorite.active { background:#fff; color:#ff304f; }
+.hub-card-category { margin:0 0 8px; color:#67e8f9; font-size:.68rem; font-weight:950; letter-spacing:.2em; }
+.hub-card-description { margin:0 0 16px; color:#b7bbc4; line-height:1.6; }
+.hub-open-label { color:#fff; font-weight:900; }
+.hub-empty {
+    grid-column:1/-1; display:flex; flex-direction:column; gap:8px;
+    padding:34px; border:1px dashed rgba(255,255,255,.22); border-radius:24px;
+    background:rgba(255,255,255,.03); text-align:center;
+}
+.hub-empty span { color:#b7bbc4; }
+@media (max-width:800px) {
+    .hub-toolbar { grid-template-columns:1fr 1fr; }
+    .hub-search { grid-column:1/-1; }
+}
+@media (max-width:520px) {
+    .hub-toolbar { grid-template-columns:1fr; }
+    .hub-count { padding:2px 4px; }
+}

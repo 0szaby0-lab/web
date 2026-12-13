@@ -82,52 +82,47 @@ function solveReportProof(path) {
 var reportQueue = Promise.resolve();
 function freshTurnstileToken() {
   return new Promise(function (resolve) {
-    if (!window.turnstile || !window.__szabyTurnstileSiteKey) {
-      resolve(window.__szabyTurnstileToken || "");
+    var existing = window.__szabyTurnstileToken || "";
+    var age = Date.now() - (window.__szabyTurnstileTokenAt || 0);
+    if (existing && age < 240000) {
+      resolve(existing);
+      return;
+    }
+    if (!window.turnstile || window.__szabyTurnstileWidgetId === undefined) {
+      resolve(existing);
       return;
     }
     var done = false;
+    var startedAt = Date.now();
     var finish = function (token) {
       if (done) return;
       done = true;
       resolve(token || "");
     };
-    try {
-      if (window.__szabyTurnstileWidgetId !== undefined) {
-        try { window.turnstile.remove(window.__szabyTurnstileWidgetId); } catch (e) {}
-      }
-      var holder = document.getElementById("szaby-turnstile");
-      if (!holder) {
-        holder = document.createElement("div");
-        holder.id = "szaby-turnstile";
-        holder.style.cssText = "position:fixed;right:0;bottom:0;width:1px;height:1px;overflow:visible;pointer-events:none;z-index:1";
-        document.body.appendChild(holder);
-      }
-      holder.innerHTML = "";
+    var tryExecute = function () {
       window.__szabyTurnstileToken = "";
-      window.__szabyTurnstileWidgetId = window.turnstile.render(holder, {
-        sitekey: window.__szabyTurnstileSiteKey,
-        callback: function (token) {
-          window.__szabyTurnstileToken = token;
-          window.__szabyTurnstileError = "";
-          finish(token);
-        },
-        "error-callback": function (code) {
-          window.__szabyTurnstileError = String(code || "error");
-          finish("");
-        },
-        "expired-callback": function () { window.__szabyTurnstileToken = ""; },
-        "timeout-callback": function () {
-          window.__szabyTurnstileError = "timeout";
-          finish("");
-        }
-      });
-      window.turnstile.execute(window.__szabyTurnstileWidgetId);
-    } catch (e) {
-      window.__szabyTurnstileError = String(e && e.message || e);
-      finish("");
-    }
-    setTimeout(function () { finish(window.__szabyTurnstileToken || ""); }, 15000);
+      window.__szabyTurnstileTokenAt = 0;
+      try {
+        window.turnstile.reset(window.__szabyTurnstileWidgetId);
+        setTimeout(function () {
+          try { window.turnstile.execute(window.__szabyTurnstileWidgetId); } catch (e) {}
+        }, 600);
+      } catch (e) {}
+    };
+    tryExecute();
+    var timer = setInterval(function () {
+      if (window.__szabyTurnstileToken && window.__szabyTurnstileTokenAt >= startedAt) {
+        clearInterval(timer);
+        finish(window.__szabyTurnstileToken);
+      } else if (Date.now() - startedAt >= 20000) {
+        clearInterval(timer);
+        finish("");
+      } else if (Date.now() - startedAt >= 10000 && !window.__szabyTurnstileRetried) {
+        window.__szabyTurnstileRetried = true;
+        tryExecute();
+      }
+    }, 200);
+    setTimeout(function () { window.__szabyTurnstileRetried = false; }, 21000);
   });
 }
 function reportBadActivity(reason) {
@@ -155,6 +150,7 @@ function reportBadActivity(reason) {
         data = await response.json();
       } catch (e) {}
       window.__szabyTurnstileToken = "";
+      window.__szabyTurnstileTokenAt = 0;
       if (data && data.nextReportPath) reportPath = data.nextReportPath;
       if (data && data.ok) {
         if (data.count) {

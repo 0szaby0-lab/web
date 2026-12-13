@@ -3915,7 +3915,7 @@ function injectTurnstile(html, bindingId = '') {
     'window.__szabyTurnstileReady=function(){try{' +
     'window.__szabyTurnstileWidgetId=window.turnstile.render("#szaby-turnstile",{sitekey:"' +
     TURNSTILE_SITE_KEY.replace(/[^A-Za-z0-9_-]/g, '') +
-    '",callback:function(token){window.__szabyTurnstileToken=token;window.__szabyTurnstileError="";},' +
+    '",callback:function(token){window.__szabyTurnstileToken=token;window.__szabyTurnstileTokenAt=Date.now();window.__szabyTurnstileError="";},' +
     '"error-callback":function(code){window.__szabyTurnstileError=String(code||"error");},' +
     '"expired-callback":function(){window.__szabyTurnstileToken="";try{window.turnstile.execute(window.__szabyTurnstileWidgetId);}catch(e){}},' +
     '"timeout-callback":function(){window.__szabyTurnstileError="timeout";}});' +

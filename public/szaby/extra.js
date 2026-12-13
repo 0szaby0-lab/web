@@ -28,22 +28,54 @@ document.addEventListener("contextmenu", _0x440092 => {
   _0x440092.preventDefault();
   reportBadActivity("Jobb kattintás blokkolva (kontextus menü)");
 });
-function reportBadActivity(_0x3bb2ef) {
-  const _0x597c4b = window.location.pathname;
-  const _0x3debf6 = {
-    reason: _0x3bb2ef,
-    page: _0x597c4b
-  };
-  const _0x2e2bdf = _0x3debf6;
+function showBadComboWarning(reason, count, max, banned) {
+  count = Math.max(1, Math.min(max, count || 1));
+  var remaining = Math.max(0, max - count);
+  var toast = document.getElementById("szaby-bad-combo-warning");
+  if (!toast) {
+    toast = document.createElement("div");
+    toast.id = "szaby-bad-combo-warning";
+    toast.setAttribute("role", "alert");
+    toast.style.cssText = "position:fixed;left:50%;top:18px;transform:translateX(-50%);z-index:99999;width:min(430px,calc(100vw - 24px));padding:18px 20px;border:1px solid rgba(255,48,79,.65);border-radius:22px;background:rgba(5,5,6,.96);color:#fff;box-shadow:0 24px 70px rgba(0,0,0,.65);font-family:Inter,system-ui,sans-serif;text-align:left";
+    document.body.appendChild(toast);
+  }
+  var consequence = banned
+    ? "Elérted a határt: 24 órás IP- és eszköztiltást kaptál."
+    : "A " + max + ". próbálkozás után 24 órás IP- és eszköztiltás jár. Még " + remaining + " próbálkozásod maradt.";
+  toast.innerHTML =
+    '<div style="display:flex;justify-content:space-between;gap:16px;align-items:center">' +
+      '<strong style="font-size:1.15rem">⚠ Ezt ne csináld!</strong>' +
+      '<strong style="color:#ff304f;font-size:1.3rem">' + count + '/' + max + '</strong>' +
+    '</div>' +
+    '<p style="margin:9px 0 6px;color:#e5e7eb;line-height:1.5">' + reason + '</p>' +
+    '<p style="margin:0;color:#b7bbc4;line-height:1.55">' + consequence + '</p>' +
+    '<div style="height:7px;margin-top:14px;border-radius:999px;background:rgba(255,255,255,.14);overflow:hidden">' +
+      '<div style="height:100%;width:' + (count / max * 100) + '%;border-radius:999px;background:#ff304f"></div>' +
+    '</div>';
+  toast.style.display = "block";
+  clearTimeout(window.__szabyBadComboTimer);
+  window.__szabyBadComboTimer = setTimeout(function () {
+    toast.style.display = "none";
+  }, 6500);
+}
+function reportBadActivity(reason) {
+  var max = 10;
+  var localCount = 1;
+  try {
+    localCount = Math.min(max, (parseInt(sessionStorage.getItem("szaby_bad_combo_count") || "0", 10) || 0) + 1);
+    sessionStorage.setItem("szaby_bad_combo_count", String(localCount));
+  } catch (e) {}
+  showBadComboWarning(reason, localCount, max, localCount >= max);
   fetch("/api/biztonsagi-naplo-v1", {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json"
-    },
-    body: JSON.stringify(_0x2e2bdf)
-  }).then(_0x1eca2e => _0x1eca2e.json()).then(_0xf0cdea => {
-    console.log("Rendszer válasza:", _0xf0cdea);
-  }).catch(_0x275847 => {});
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ reason: reason, page: window.location.pathname })
+  }).then(function (response) { return response.json(); }).then(function (data) {
+    if (data && data.count) {
+      try { sessionStorage.setItem("szaby_bad_combo_count", String(data.count)); } catch (e) {}
+      showBadComboWarning(reason, data.count, data.max || max, !!data.banned);
+    }
+  }).catch(function () {});
 }
 const acceptButton = document.getElementById("acceptBtn");
 if (acceptButton) {

@@ -4836,7 +4836,14 @@ app.post('/api/biztonsagi-naplo-v1', express.json(), asyncHandler(async (req, re
       }]
     });
   }
-  res.json({ ok: true });
+  res.json({
+    ok: true,
+    count,
+    max: MAX_BAD_ATTEMPTS,
+    remaining: Math.max(0, MAX_BAD_ATTEMPTS - count),
+    banned: count >= MAX_BAD_ATTEMPTS && !WHITELISTED_IPS.includes(ip),
+    banHours: 24
+  });
 }));
 
 // ==========================================

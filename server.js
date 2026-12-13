@@ -4824,11 +4824,13 @@ app.post('/api/r-:token', express.json(), asyncHandler(async (req, res) => {
     !!req.headers['accept-language'] &&
     String(req.headers['sec-fetch-site'] || '') === 'same-origin';
   if (!browserLike || !verifyReportProof(req.path, req.body && req.body.proof)) {
+    console.warn('Jelentés elutasítva: browserLike=', browserLike,
+      'proof=', verifyReportProof(req.path, req.body && req.body.proof));
     return res.status(403).json({ ok: false });
   }
   if (TURNSTILE_SECRET_KEY) {
     const turnstileToken = String((req.body && req.body.turnstileToken) || '');
-    if (!turnstileToken) return res.status(403).json({ ok: false });
+    if (!turnstileToken) { console.warn('Turnstile token hiányzik'); return res.status(403).json({ ok: false }); }
     try {
       const verify = await axios.post(
         'https://challenges.cloudflare.com/turnstile/v0/siteverify',

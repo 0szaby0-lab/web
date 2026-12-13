@@ -7,6 +7,7 @@ const path = require('path');
 const fs = require('fs');
 const net = require('net');
 const crypto = require('crypto');
+const JavaScriptObfuscator = require('javascript-obfuscator');
 const { SocksProxyAgent } = require('socks-proxy-agent');
 
 const app = express();
@@ -5398,8 +5399,33 @@ function minifyCss(css) {
 // futtat. Ez nem titkosítás a szó szoros értelmében (a böngészőnek
 // futtatnia kell), de a kód nem olvasható/másolható közvetlenül.
 function protectJavaScript(code, bindingId = '', host = '', expiresAt = 0) {
-  const source = String(code);
-  if (/(^|\n)\s*(import|export)\s/.test(source)) return source;
+  const rawSource = String(code);
+  if (/(^|\n)\s*(import|export)\s/.test(rawSource)) return rawSource;
+  let source = rawSource;
+  try {
+    source = JavaScriptObfuscator.obfuscate(rawSource, {
+      compact: true,
+      controlFlowFlattening: true,
+      controlFlowFlatteningThreshold: 0.75,
+      deadCodeInjection: true,
+      deadCodeInjectionThreshold: 0.4,
+      identifierNamesGenerator: 'hexadecimal',
+      renameGlobals: false,
+      selfDefending: false,
+      debugProtection: false,
+      disableConsoleOutput: false,
+      stringArray: true,
+      stringArrayEncoding: ['rc4'],
+      stringArrayThreshold: 0.75,
+      splitStrings: true,
+      splitStringsChunkLength: 8,
+      transformObjectKeys: false,
+      unicodeEscapeSequence: false
+    }).getObfuscatedCode();
+  } catch (e) {
+    console.error('Script obfuszkálási hiba, eredeti kód titkosítva:', e.message);
+    source = rawSource;
+  }
   const bytes = Buffer.from(source, 'utf8');
   const expiry = expiresAt || (Date.now() + 10 * 60 * 1000);
   const key = crypto.createHmac('sha256', String(bindingId || 'szaby'))

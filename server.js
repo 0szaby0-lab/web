@@ -4756,6 +4756,7 @@ function isAllowedOrigin(req) {
   return true;
 }
 
+const badComboDiscordAt = new Map();
 app.post('/api/biztonsagi-naplo-v1', express.json(), asyncHandler(async (req, res) => {
   const ip = getClientIp(req);
   const { reason, page } = req.body || {};
@@ -4827,15 +4828,21 @@ app.post('/api/biztonsagi-naplo-v1', express.json(), asyncHandler(async (req, re
       userAgent: req.headers['user-agent'] || ''
     });
   } else {
-    // Még nem tiltás: figyelmeztetés marad a riasztások szobában.
-    await postWebhook(ALERT_WEBHOOK, {
+    // Discord-spam ellen: ugyanaz az IP ugyanazzal az okkal percenként
+    // legfeljebb egy riasztást indíthat. A számláló ettől még nő.
+    const discordKey = `${ip}|${reason}`;
+    const lastDiscordAt = badComboDiscordAt.get(discordKey) || 0;
+    if (Date.now() - lastDiscordAt >= 60 * 1000) {
+      badComboDiscordAt.set(discordKey, Date.now());
+      await postWebhook(ALERT_WEBHOOK, {
       username: 'Kombináció figyelő',
       embeds: [{
         title: `Rossz kombináció (${count}/${MAX_BAD_ATTEMPTS})`,
         description: `**IP:** ${ip}\n**Ok:** ${reason || 'Ismeretlen'}\n` + formatGeoData(info.geo, page, ip),
         color: 0xffa500
       }]
-    });
+      });
+    }
   }
   res.json({
     ok: true,

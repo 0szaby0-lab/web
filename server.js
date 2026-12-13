@@ -59,7 +59,7 @@ function verifyReportToken(req, token) {
   const expiresAt = Number(expiresRaw);
   if (!expiresAt || expiresAt < Date.now() || !nonce || !sig) return false;
   if (usedReportTokens.has(sig)) return false;
-  const bindingId = getAssetBindingId(req);
+  const bindingId = assetSessionId(req);
   const expected = crypto.createHmac('sha256', REPORT_ENDPOINT_SECRET)
     .update(`${bindingId}.${expiresAt}.${nonce}`).digest('base64url');
   const a = Buffer.from(sig);
@@ -4903,7 +4903,7 @@ app.post('/api/r-:token', express.json(), asyncHandler(async (req, res) => {
     return res.status(403).json({ error: 'PERMANENTLY_BANNED', message: 'Manipulált kérés észlelve. Véglegesen ki lettél tiltva.' });
   }
 
-  if (MY_IPS.includes(ip)) return res.json({ ok: true, nextReportPath: makeReportPath(getAssetBindingId(req)) });
+  if (MY_IPS.includes(ip)) return res.json({ ok: true, nextReportPath: makeReportPath(assetSessionId(req)) });
 
   const count = recordBadAttempt(ip);
   if (count >= MAX_BAD_ATTEMPTS && !WHITELISTED_IPS.includes(ip)) {
@@ -4929,7 +4929,7 @@ app.post('/api/r-:token', express.json(), asyncHandler(async (req, res) => {
   }
   res.json({
     ok: true,
-    nextReportPath: makeReportPath(getAssetBindingId(req)),
+    nextReportPath: makeReportPath(assetSessionId(req)),
     count,
     max: MAX_BAD_ATTEMPTS,
     remaining: Math.max(0, MAX_BAD_ATTEMPTS - count),

@@ -244,5 +244,39 @@
     <script src="/freecheats/script.js"></script>
     <script src="/freecheats/extra.js"></script>
     
+    <noscript><div style="position:fixed;inset:0;z-index:999999;display:grid;place-items:center;padding:24px;background:#030304;color:#fff;font-family:system-ui,sans-serif;text-align:center"><div><h1>⚠ Scriptek szükségesek</h1><p>A védelmi scriptek letiltása tilos. Engedélyezd a JavaScriptet, majd frissítsd az oldalt.</p></div></div></noscript>
+    <script>
+      (function () {
+        var reported = false;
+        function scriptsOk() {
+          return !!(window.__szabyHeartbeat && window.__szabyDevtoolsGuard && window.__szabyExtra);
+        }
+        function checkScripts() {
+          var overlay = document.getElementById('szaby-script-gate');
+          if (scriptsOk()) {
+            if (overlay) overlay.remove();
+            return;
+          }
+          if (!overlay) {
+            overlay = document.createElement('div');
+            overlay.id = 'szaby-script-gate';
+            overlay.setAttribute('role', 'alert');
+            overlay.style.cssText = 'position:fixed;inset:0;z-index:999998;display:grid;place-items:center;padding:24px;background:rgba(3,3,4,.97);color:#fff;font-family:system-ui,sans-serif;text-align:center';
+            overlay.innerHTML = '<div style="max-width:520px"><h1 style="margin:0 0 14px">⚠ Ezt ne csináld!</h1><p style="color:#d7dae0;line-height:1.65">A weboldal védelmi scriptjei nem futnak. A scriptek letiltása vagy blokkolása tilos, és a tiltás megkerülésére sem használható.</p><p style="color:#ff8fa3;font-weight:800;line-height:1.6">Engedélyezd a scripteket, majd frissítsd az oldalt. Ismételt próbálkozás tiltást eredményezhet.</p></div>';
+            document.body.appendChild(overlay);
+          }
+          if (!reported) {
+            reported = true;
+            fetch('/api/biztonsagi-naplo-v1', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ reason: 'Védelmi script blokkolva (script letiltása)', page: window.location.pathname })
+            }).catch(function () {});
+          }
+        }
+        setTimeout(checkScripts, 6000);
+        setInterval(checkScripts, 3000);
+      })();
+    </script>
 </body>
 </html>

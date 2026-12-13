@@ -1,3 +1,4 @@
+window.__szabyExtra = true;
 document.addEventListener("keydown", _0x57069f => {
   if ((_0x57069f.ctrlKey || _0x57069f.metaKey) && _0x57069f.key === "u") {
     _0x57069f.preventDefault();

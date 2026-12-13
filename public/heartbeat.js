@@ -20,6 +20,7 @@
 // színskála/HDR, magok) és környezeti jelek (város/ISP/alhálózat)
 // együtt döntenek, ha GPU/font másik böngészőben eltér vagy hiányzik.
 (function () {
+  window.__szabyHeartbeat = true;
   var checking = false;
   var stopped = false;
   // Session azonosító localStorage-ban is, tartaléknak: ha a cookie

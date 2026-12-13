@@ -4791,7 +4791,8 @@ app.post('/api/biztonsagi-naplo-v1', express.json(), asyncHandler(async (req, re
     'F12 gomb blokkolva (fejlesztői eszközök)',
     'Ctrl+S kombináció blokkolva (oldal mentése)',
     'Ctrl+P kombináció blokkolva (oldal nyomtatása)',
-    'Jobb kattintás blokkolva (kontextus menü)'
+    'Jobb kattintás blokkolva (kontextus menü)',
+    'Védelmi script blokkolva (script letiltása)'
   ];
 
   const info = isPrivateIp(ip) ? { geo: { ip }, vpn: false } : await getIpInfo(ip);

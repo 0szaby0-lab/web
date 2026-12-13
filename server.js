@@ -4498,7 +4498,21 @@ app.use(async (req, res, next) => {
   if (knownSession && parseCookies(req)[SESSION_COOKIE] !== knownSession.id) {
     setSessionCookie(req, res, knownSession.id);
   }
-  const cached = getCachedIpInfo(ip);
+  let cached = getCachedIpInfo(ip);
+  if (cached && cached.vpn && !MY_IPS.includes(ip) && !WHITELISTED_IPS.includes(ip) &&
+      !isPrivateIp(ip)) {
+    // Frissítéskor újraellenőrizzük: ha kikapcsolta a VPN-t, ne a régi
+    // gyorsítótár alapján kapja újra a VPN-oldalt.
+    ipInfoCache.delete(ip);
+    try {
+      cached = await withTimeout(getIpInfo(ip), VPN_CHECK_TIMEOUT_MS, 'VPN újraellenőrzés');
+    } catch (e) {
+      cached = getCachedIpInfo(ip) || cached;
+    }
+    if (cached && !cached.vpn && req.path === '/banned-vpn.html') {
+      return res.redirect(302, '/');
+    }
+  }
   if (!MY_IPS.includes(ip) && !WHITELISTED_IPS.includes(ip) && cached && cached.vpn) {
     // Ismert VPN IP: sima VPN blokk. Ha session alapján ismert az
     // eredeti IP (közben kapcsolt VPN-re és frissített), az eredeti IP

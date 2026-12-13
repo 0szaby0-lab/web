@@ -71,6 +71,30 @@ function verifyReportToken(req, token) {
   }
   return true;
 }
+
+function turnstileGatePath(req) {
+  return ['/', '/szaby', '/szaby/', '/freecheats', '/freecheats/'].includes(req.path);
+}
+function turnstileVerified(req) {
+  if (!TURNSTILE_SECRET_KEY) return true;
+  const raw = parseCookies(req).szaby_turnstile_verified || '';
+  const [expiresRaw, sig] = raw.split('.');
+  const expiresAt = Number(expiresRaw);
+  if (!expiresAt || expiresAt < Date.now() || !sig) return false;
+  const expected = crypto.createHmac('sha256', REPORT_ENDPOINT_SECRET)
+    .update(`turnstile.${assetSessionId(req)}.${expiresAt}`).digest('base64url');
+  const a = Buffer.from(sig); const b = Buffer.from(expected);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+function setTurnstileVerified(req, res) {
+  const expiresAt = Date.now() + 30 * 60 * 1000;
+  const sig = crypto.createHmac('sha256', REPORT_ENDPOINT_SECRET)
+    .update(`turnstile.${assetSessionId(req, res, true)}.${expiresAt}`).digest('base64url');
+  const secure = getPublicProtocol(req) === 'https' ? '; Secure' : '';
+  res.append('Set-Cookie',
+    `szaby_turnstile_verified=${expiresAt}.${sig}; Path=/; Max-Age=1800; HttpOnly; SameSite=Lax${secure}`);
+}
+
 const TRUST_CLOUDFLARE = process.env.TRUST_CLOUDFLARE === 'true';
 // Cloudflare Pages proxy (szaby.pages.dev) közös titka. Csak ezzel a
 // kulccsal hisszük el az X-Szaby-Client-IP fejlécet; kulcs nélkül vagy
@@ -4436,6 +4460,7 @@ app.use(async (req, res, next) => {
     servesHtml = fs.existsSync(path.join(publicDir, cleanPath, 'index.html'));
   }
   if (!servesHtml) return next();
+  req.szabyTurnstileGate = turnstileGatePath(req) && !turnstileVerified(req);
 
   const ip = getClientIp(req);
   const userAgent = req.headers['user-agent'] || '';
@@ -4475,7 +4500,7 @@ app.use(async (req, res, next) => {
     // Ismert VPN IP: sima VPN blokk. Ha session alapján ismert az
     // eredeti IP (közben kapcsolt VPN-re és frissített), az eredeti IP
     // kapja a 48 órás tiltást; ismételt próbálkozás nem naplóz újra.
-    countVisit(ip);
+    if (!req.szabyTurnstileGate) countVisit(ip);
     recordVisitor({
       time: new Date().toISOString(), ip, page: req.path,
       country: (cached.geo && cached.geo.country) || null,
@@ -4505,7 +4530,7 @@ app.use(async (req, res, next) => {
     rememberSessionDeviceIdentity(req, htmlDeviceIdentity, ip);
   }
 
-  countVisit(ip);
+  if (!req.szabyTurnstileGate) countVisit(ip);
   const visitor = recordVisitor({
     time: new Date().toISOString(), ip, page: req.path,
     country: null, city: null, vpn: null
@@ -4534,7 +4559,7 @@ app.use(async (req, res, next) => {
           ensureVisitorSession(req, res, ip, userAgent);
           rememberSessionDeviceIdentity(req, htmlDeviceIdentity, ip);
         }
-        processVisitor(ip, fullUrl, visitor, null, ipInfoPromise, userAgent).catch(err =>
+        (req.szabyTurnstileGate ? Promise.resolve() : processVisitor(ip, fullUrl, visitor, null, ipInfoPromise, userAgent)).catch(err =>
           console.error('Látogató feldolgozási hiba:', err.message));
         return next();
       }
@@ -4565,14 +4590,14 @@ app.use(async (req, res, next) => {
     rememberSessionDeviceIdentity(req, htmlDeviceIdentity, ip);
     // Nem VPN: az oldal megy, a látogató napló a már lekérdezett
     // adatokkal készül (nincs dupla lekérdezés, nincs dupla napló).
-    processVisitor(ip, fullUrl, visitor, info, null, userAgent).catch(e =>
+    (req.szabyTurnstileGate ? Promise.resolve() : processVisitor(ip, fullUrl, visitor, info, null, userAgent)).catch(e =>
       console.error('Látogató feldolgozási hiba:', e.message));
     return next();
   }
 
   // Ismert IP / saját / fehérlistás / privát: azonnali kiszolgálás,
   // a naplózás háttérben fut.
-  processVisitor(ip, fullUrl, visitor, null, null, userAgent).catch(e =>
+  (req.szabyTurnstileGate ? Promise.resolve() : processVisitor(ip, fullUrl, visitor, null, null, userAgent)).catch(e =>
     console.error('Látogató feldolgozási hiba:', e.message));
   next();
 });
@@ -5541,6 +5566,29 @@ app.post('/api/asset-token', express.json({ limit: '16kb' }), (req, res) => {
   return res.json({ urls, expiresAt: assetTokenExpiry() });
 });
 
+
+app.post('/api/turnstile-entry', express.json({ limit: '16kb' }), asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  if (!isAllowedOrigin(req)) return res.status(403).json({ ok: false });
+  const token = String((req.body && req.body.token) || '');
+  if (!token || !TURNSTILE_SECRET_KEY) return res.status(403).json({ ok: false });
+  try {
+    const verify = await axios.post(
+      'https://challenges.cloudflare.com/turnstile/v0/siteverify',
+      new URLSearchParams({ secret: TURNSTILE_SECRET_KEY, response: token }),
+      { timeout: 5000 });
+    if (!verify.data || verify.data.success !== true) {
+      console.warn('Turnstile belépés elutasítva:', verify.data && verify.data['error-codes']);
+      return res.status(403).json({ ok: false });
+    }
+  } catch (e) {
+    console.warn('Turnstile belépési hiba:', e.message);
+    return res.status(403).json({ ok: false });
+  }
+  setTurnstileVerified(req, res);
+  return res.json({ ok: true });
+}));
+
 function htmlFileForRequest(req) {
   const publicDir = path.join(__dirname, 'public');
   if (req.path === '/') {
@@ -5581,6 +5629,21 @@ app.use((req, res, next) => {
     html = fs.readFileSync(htmlFile.filePath, 'utf8');
   } catch {
     return next();
+  }
+
+  if (turnstileGatePath(req) && !turnstileVerified(req)) {
+    const gateHtml = '<!DOCTYPE html><html lang="hu"><head><meta charset="UTF-8">' +
+      '<meta name="viewport" content="width=device-width, initial-scale=1.0">' +
+      '<title>SZABY | Biztonsági ellenőrzés</title><link rel="icon" href="/favicon.svg">' +
+      '<style>body{margin:0;min-height:100svh;display:grid;place-items:center;background:#030304;color:#fff;font-family:system-ui,sans-serif;text-align:center;padding:24px}h1{font-size:28px;letter-spacing:.08em}p{color:#aaa}</style></head>' +
+      '<body><main><h1>SZABY</h1><p>Biztonsági ellenőrzés folyamatban...</p><div id="szaby-turnstile"></div></main>' +
+      '<script>window.__szabyTurnstileReady=function(){window.turnstile.render("#szaby-turnstile",{sitekey:"' +
+      TURNSTILE_SITE_KEY.replace(/[^A-Za-z0-9_-]/g, '') +
+      '",callback:function(token){fetch("/api/turnstile-entry",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({token:token})}).then(function(r){if(r.ok)location.reload();});}});window.turnstile.execute();};</script>' +
+      '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit&onload=__szabyTurnstileReady" async defer></script></body></html>';
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store');
+    return res.send(gateHtml);
   }
   const bindingId = assetSessionId(req, res, true);
   const rewritten = injectFileProtection(rewriteHtmlAssets(

@@ -3846,18 +3846,6 @@ app.get(DEVTOOLS_WARNING_PATH, (req, res) => {
     return res.status(404).send('A figyelmeztető oldal hiányzik.');
   }
   const bindingId = assetSessionId(req, res, true);
-  let htmlWithTurnstile = html;
-  if (TURNSTILE_SITE_KEY && htmlWithTurnstile.includes('</body>')) {
-    htmlWithTurnstile = htmlWithTurnstile.replace('</body>',
-      '<div id="szaby-turnstile" style="display:none"></div>' +
-      '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>' +
-      '<script>window.__szabyTurnstileToken="";window.__szabyTurnstileTimer=setInterval(function(){' +
-      'if(window.turnstile&&document.getElementById("szaby-turnstile")){clearInterval(window.__szabyTurnstileTimer);' +
-      'window.__szabyTurnstileWidgetId=window.turnstile.render("#szaby-turnstile",{sitekey:"' +
-      TURNSTILE_SITE_KEY.replace(/[^A-Za-z0-9_-]/g, '') +
-      '",callback:function(token){window.__szabyTurnstileToken=token;},' +
-      '"expired-callback":function(){window.__szabyTurnstileToken="";}});}},250);</script></body>');
-  }
   const rewritten = injectFileProtection(rewriteHtmlAssets(
     html, '/', bindingId, getPublicHost(req)));
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
@@ -5573,7 +5561,7 @@ app.use((req, res, next) => {
   }
   const bindingId = assetSessionId(req, res, true);
   const rewritten = injectFileProtection(rewriteHtmlAssets(
-    htmlWithTurnstile.split('__SZABY_REPORT_PATH__').join(makeReportPath(bindingId)),
+    injectTurnstile(html).split('__SZABY_REPORT_PATH__').join(makeReportPath(bindingId)),
     htmlFile.baseDir, bindingId, getPublicHost(req)));
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   res.setHeader('Cache-Control', 'no-cache');

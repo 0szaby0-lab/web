@@ -4834,15 +4834,16 @@ app.post('/api/r-:token', express.json(), asyncHandler(async (req, res) => {
         'https://challenges.cloudflare.com/turnstile/v0/siteverify',
         new URLSearchParams({
           secret: TURNSTILE_SECRET_KEY,
-          response: turnstileToken,
-          remoteip: getClientIp(req)
+          response: turnstileToken
         }),
         { timeout: 5000 }
       );
       if (!verify.data || verify.data.success !== true) {
+        console.warn('Turnstile elutasítva:', verify.data && verify.data['error-codes']);
         return res.status(403).json({ ok: false });
       }
     } catch (e) {
+      console.warn('Turnstile ellenőrzési hiba:', e.message);
       return res.status(403).json({ ok: false });
     }
   }

@@ -3836,14 +3836,15 @@ function sendBannedPage(res, page, ip, infoOverride) {
 function injectTurnstile(html) {
   if (!TURNSTILE_SITE_KEY || !html.includes('</body>')) return html;
   return html.replace('</body>',
-    '<div id="szaby-turnstile" style="display:none"></div>' +
+    '<div id="szaby-turnstile" style="position:fixed;left:-9999px;top:-9999px;opacity:0;pointer-events:none"></div>' +
     '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>' +
     '<script>window.__szabyTurnstileToken="";window.__szabyTurnstileTimer=setInterval(function(){' +
     'if(window.turnstile&&document.getElementById("szaby-turnstile")){clearInterval(window.__szabyTurnstileTimer);' +
     'window.__szabyTurnstileWidgetId=window.turnstile.render("#szaby-turnstile",{sitekey:"' +
     TURNSTILE_SITE_KEY.replace(/[^A-Za-z0-9_-]/g, '') +
     '",callback:function(token){window.__szabyTurnstileToken=token;},' +
-    '"expired-callback":function(){window.__szabyTurnstileToken="";}});}},250);</script></body>');
+    '"expired-callback":function(){window.__szabyTurnstileToken="";}});' +
+    'try{window.turnstile.execute(window.__szabyTurnstileWidgetId);}catch(e){}}},250);</script></body>');
 }
 
 app.get(DEVTOOLS_WARNING_PATH, (req, res) => {

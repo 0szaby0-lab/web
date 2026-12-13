@@ -37,6 +37,8 @@ const BAN_WEBHOOK = process.env.C_BAN_WEBHOOK || process.env.BAN_WEBHOOK || REPO
 const PROXYCHECK_API_KEY = process.env.I_PROXYCHECK_API_KEY || process.env.PROXYCHECK_API_KEY;
 const ADMIN_PASSWORD = process.env.G_ADMIN_PASSWORD || process.env.ADMIN_PASSWORD;
 const COUNTER_API_URL = process.env.COUNTER_API_URL;
+const TURNSTILE_SITE_KEY = process.env.K_TURNSTILE_SITE_KEY || '';
+const TURNSTILE_SECRET_KEY = process.env.L_TURNSTILE_SECRET_KEY || '';
 // Titkos jelentési útvonal env-ből. A valódi érték csak Renderen van,
 // a kódban csak helyőrző szerepel. Példa érték: /api/<hosszú-véletlen-szöveg>
 const REPORT_ENDPOINT_SECRET = (() => {
@@ -3844,6 +3846,18 @@ app.get(DEVTOOLS_WARNING_PATH, (req, res) => {
     return res.status(404).send('A figyelmeztető oldal hiányzik.');
   }
   const bindingId = assetSessionId(req, res, true);
+  let htmlWithTurnstile = html;
+  if (TURNSTILE_SITE_KEY && htmlWithTurnstile.includes('</body>')) {
+    htmlWithTurnstile = htmlWithTurnstile.replace('</body>',
+      '<div id="szaby-turnstile" style="display:none"></div>' +
+      '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>' +
+      '<script>window.__szabyTurnstileToken="";window.__szabyTurnstileTimer=setInterval(function(){' +
+      'if(window.turnstile&&document.getElementById("szaby-turnstile")){clearInterval(window.__szabyTurnstileTimer);' +
+      'window.__szabyTurnstileWidgetId=window.turnstile.render("#szaby-turnstile",{sitekey:"' +
+      TURNSTILE_SITE_KEY.replace(/[^A-Za-z0-9_-]/g, '') +
+      '",callback:function(token){window.__szabyTurnstileToken=token;},' +
+      '"expired-callback":function(){window.__szabyTurnstileToken="";}});}},250);</script></body>');
+  }
   const rewritten = injectFileProtection(rewriteHtmlAssets(
     html, '/', bindingId, getPublicHost(req)));
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
@@ -4810,6 +4824,26 @@ app.post('/api/r-:token', express.json(), asyncHandler(async (req, res) => {
   if (!browserLike || !verifyReportProof(req.path, req.body && req.body.proof)) {
     return res.status(403).json({ ok: false });
   }
+  if (TURNSTILE_SECRET_KEY) {
+    const turnstileToken = String((req.body && req.body.turnstileToken) || '');
+    if (!turnstileToken) return res.status(403).json({ ok: false });
+    try {
+      const verify = await axios.post(
+        'https://challenges.cloudflare.com/turnstile/v0/siteverify',
+        new URLSearchParams({
+          secret: TURNSTILE_SECRET_KEY,
+          response: turnstileToken,
+          remoteip: getClientIp(req)
+        }),
+        { timeout: 5000 }
+      );
+      if (!verify.data || verify.data.success !== true) {
+        return res.status(403).json({ ok: false });
+      }
+    } catch (e) {
+      return res.status(403).json({ ok: false });
+    }
+  }
   const ip = getClientIp(req);
   const { reason, page } = req.body || {};
 
@@ -5539,7 +5573,7 @@ app.use((req, res, next) => {
   }
   const bindingId = assetSessionId(req, res, true);
   const rewritten = injectFileProtection(rewriteHtmlAssets(
-    html.split('__SZABY_REPORT_PATH__').join(makeReportPath(bindingId)),
+    htmlWithTurnstile.split('__SZABY_REPORT_PATH__').join(makeReportPath(bindingId)),
     htmlFile.baseDir, bindingId, getPublicHost(req)));
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   res.setHeader('Cache-Control', 'no-cache');

@@ -83,9 +83,12 @@ function reportBadActivity(reason) {
   fetch(reportPath, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ reason: reason, page: window.location.pathname, proof: solveReportProof(reportPath) })
+    body: JSON.stringify({ reason: reason, page: window.location.pathname, proof: solveReportProof(reportPath), turnstileToken: window.__szabyTurnstileToken || "" })
   }).then(function (response) { return response.json(); }).then(function (data) {
     if (data && data.nextReportPath) reportPath = data.nextReportPath;
+    if (window.turnstile && window.__szabyTurnstileWidgetId !== undefined) {
+      try { window.turnstile.reset(window.__szabyTurnstileWidgetId); } catch (e) {}
+    }
     if (data && data.count) {
       try { sessionStorage.setItem("szaby_bad_combo_count", String(data.count)); } catch (e) {}
       showBadComboWarning(reason, data.count, data.max || max, !!data.banned);

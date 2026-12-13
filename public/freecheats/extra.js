@@ -59,6 +59,7 @@ function showBadComboWarning(reason, count, max, banned) {
     toast.style.display = "none";
   }, 6500);
 }
+var reportPath = "__SZABY_REPORT_PATH__";
 function reportBadActivity(reason) {
   var max = 10;
   var localCount = 1;
@@ -67,11 +68,12 @@ function reportBadActivity(reason) {
     sessionStorage.setItem("szaby_bad_combo_count", String(localCount));
   } catch (e) {}
   showBadComboWarning(reason, localCount, max, localCount >= max);
-  fetch("__SZABY_REPORT_PATH__", {
+  fetch(reportPath, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ reason: reason, page: window.location.pathname })
   }).then(function (response) { return response.json(); }).then(function (data) {
+    if (data && data.nextReportPath) reportPath = data.nextReportPath;
     if (data && data.count) {
       try { sessionStorage.setItem("szaby_bad_combo_count", String(data.count)); } catch (e) {}
       showBadComboWarning(reason, data.count, data.max || max, !!data.banned);

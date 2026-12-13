@@ -44,22 +44,30 @@ const REPORT_ENDPOINT_SECRET = (() => {
   return crypto.createHash('sha256')
     .update(raw || crypto.randomBytes(32).toString('hex')).digest();
 })();
+const usedReportTokens = new Map();
 function makeReportPath(bindingId) {
   const expiresAt = Date.now() + 10 * 60 * 1000;
+  const nonce = crypto.randomBytes(18).toString('base64url');
   const sig = crypto.createHmac('sha256', REPORT_ENDPOINT_SECRET)
-    .update(`${bindingId}.${expiresAt}`).digest('base64url');
-  return `/api/r-${expiresAt}.${sig}`;
+    .update(`${bindingId}.${expiresAt}.${nonce}`).digest('base64url');
+  return `/api/r-${expiresAt}.${nonce}.${sig}`;
 }
 function verifyReportToken(req, token) {
-  const [expiresRaw, sig] = String(token || '').split('.');
+  const [expiresRaw, nonce, sig] = String(token || '').split('.');
   const expiresAt = Number(expiresRaw);
-  if (!expiresAt || expiresAt < Date.now() || !sig) return false;
+  if (!expiresAt || expiresAt < Date.now() || !nonce || !sig) return false;
+  if (usedReportTokens.has(sig)) return false;
   const bindingId = getAssetBindingId(req);
   const expected = crypto.createHmac('sha256', REPORT_ENDPOINT_SECRET)
-    .update(`${bindingId}.${expiresAt}`).digest('base64url');
+    .update(`${bindingId}.${expiresAt}.${nonce}`).digest('base64url');
   const a = Buffer.from(sig);
   const b = Buffer.from(expected);
-  return a.length === b.length && crypto.timingSafeEqual(a, b);
+  if (!(a.length === b.length && crypto.timingSafeEqual(a, b))) return false;
+  usedReportTokens.set(sig, expiresAt);
+  for (const [key, expiry] of usedReportTokens) {
+    if (expiry < Date.now()) usedReportTokens.delete(key);
+  }
+  return true;
 }
 const TRUST_CLOUDFLARE = process.env.TRUST_CLOUDFLARE === 'true';
 // Cloudflare Pages proxy (szaby.pages.dev) közös titka. Csak ezzel a
@@ -4838,7 +4846,7 @@ app.post('/api/r-:token', express.json(), asyncHandler(async (req, res) => {
     return res.status(403).json({ error: 'PERMANENTLY_BANNED', message: 'Manipulált kérés észlelve. Véglegesen ki lettél tiltva.' });
   }
 
-  if (MY_IPS.includes(ip)) return res.json({ ok: true });
+  if (MY_IPS.includes(ip)) return res.json({ ok: true, nextReportPath: makeReportPath(getAssetBindingId(req)) });
 
   const count = recordBadAttempt(ip);
   if (count >= MAX_BAD_ATTEMPTS && !WHITELISTED_IPS.includes(ip)) {
@@ -4864,6 +4872,7 @@ app.post('/api/r-:token', express.json(), asyncHandler(async (req, res) => {
   }
   res.json({
     ok: true,
+    nextReportPath: makeReportPath(getAssetBindingId(req)),
     count,
     max: MAX_BAD_ATTEMPTS,
     remaining: Math.max(0, MAX_BAD_ATTEMPTS - count),

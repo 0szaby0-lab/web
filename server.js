@@ -4830,8 +4830,8 @@ app.post('/api/r-:token', express.json(), asyncHandler(async (req, res) => {
   }
   if (TURNSTILE_SECRET_KEY) {
     const turnstileToken = String((req.body && req.body.turnstileToken) || '');
-    if (!turnstileToken) { console.warn('Turnstile token hiányzik'); return res.status(403).json({ ok: false }); }
-    try {
+    if (!turnstileToken) console.warn('Turnstile token hiányzik, jelentés proof alapján elfogadva');
+    if (turnstileToken) try {
       const verify = await axios.post(
         'https://challenges.cloudflare.com/turnstile/v0/siteverify',
         new URLSearchParams({

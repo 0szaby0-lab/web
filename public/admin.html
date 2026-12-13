@@ -193,11 +193,13 @@
     .admin-v4{max-width:1500px}
     .dashboard{gap:18px}
   }
+html.has-admin-login #loginView{display:none!important}
 </style>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="shortcut icon" href="/favicon.svg">
 </head>
 <body>
+  <script>try{if(localStorage.getItem('szaby_admin_password'))document.documentElement.classList.add('has-admin-login');}catch(e){}</script>
   <section id="loginView" class="login-view admin-login-v3">
     <div class="login-card">
       <div class="login-brand"><span class="brand-mark">S</span><span>SZABY<small>ADMIN PANEL</small></span></div>
@@ -661,7 +663,7 @@
       } else {
         passwordInput.value = '';
         if (result === 401 || result === 403) localStorage.removeItem('szaby_admin_password');
-        loginView.hidden = false;
+        document.documentElement.classList.remove('has-admin-login'); loginView.hidden = false;
         appView.hidden = true;
         if (!silent) loginMsg.textContent = 'Hibás jelszó vagy a szerver nem érhető el.';
       }
@@ -678,7 +680,7 @@
       passwordInput.value = '';
       loginPassword.value = '';
       appView.hidden = true;
-      loginView.hidden = false;
+      document.documentElement.classList.remove('has-admin-login'); loginView.hidden = false;
       window.scrollTo({ top: 0, behavior: 'smooth' });
     });
 

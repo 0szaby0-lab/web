@@ -3736,6 +3736,9 @@ function blockedToolReason(req) {
 // hogy egy szkript ne tudja telespammelni a szobát.
 const blockedToolAlertedAt = new Map(); // ip|eszköz -> utolsó riasztás
 async function notifyBlockedTool(ip, tool, req) {
+  // Render belső ellenőrzései Go-http-client néven érkeznek; ezeket
+  // továbbra is blokkoljuk, de nem spammeljük velük a Discordot.
+  if (tool === 'Go-http-client' || isPrivateIp(ip)) return;
   const key = `${ip}|${tool}`;
   const now = Date.now();
   if (now - (blockedToolAlertedAt.get(key) || 0) < 30 * 60 * 1000) return;

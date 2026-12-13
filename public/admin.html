@@ -665,7 +665,7 @@ html.has-admin-login #loginView{display:none!important}
         if (result === 401 || result === 403) localStorage.removeItem('szaby_admin_password');
         document.documentElement.classList.remove('has-admin-login'); loginView.hidden = false;
         appView.hidden = true;
-        if (!silent) loginMsg.textContent = 'Hibás jelszó vagy a szerver nem érhető el.';
+        if (!silent) loginMsg.textContent = msg.textContent || 'Hibás jelszó vagy a szerver nem érhető el.';
       }
       return ok;
     }

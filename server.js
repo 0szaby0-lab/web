@@ -4718,7 +4718,7 @@ function adminAuth(req, res) {
     res.status(429).send('Túl sok próbálkozás. Próbáld újra később.');
     return false;
   }
-  const given = String(req.body?.password || req.headers['x-admin-password'] || '');
+  const given = String(req.body?.password || req.headers['x-admin-password'] || '').trim();
   // Időzítésbiztos összehasonlítás hash-eken, hogy a hossz se szivárogjon.
   const givenHash = crypto.createHash('sha256').update(given).digest();
   const realHash = crypto.createHash('sha256').update(ADMIN_PASSWORD).digest();

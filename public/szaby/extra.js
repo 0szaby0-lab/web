@@ -82,23 +82,52 @@ function solveReportProof(path) {
 var reportQueue = Promise.resolve();
 function freshTurnstileToken() {
   return new Promise(function (resolve) {
-    if (!window.turnstile || window.__szabyTurnstileWidgetId === undefined) {
+    if (!window.turnstile || !window.__szabyTurnstileSiteKey) {
       resolve(window.__szabyTurnstileToken || "");
       return;
     }
-    window.__szabyTurnstileToken = "";
+    var done = false;
+    var finish = function (token) {
+      if (done) return;
+      done = true;
+      resolve(token || "");
+    };
     try {
-      window.turnstile.reset(window.__szabyTurnstileWidgetId);
-      window.turnstile.execute(window.__szabyTurnstileWidgetId);
-    } catch (e) {}
-    var waited = 0;
-    var timer = setInterval(function () {
-      waited += 200;
-      if (window.__szabyTurnstileToken || waited >= 8000) {
-        clearInterval(timer);
-        resolve(window.__szabyTurnstileToken || "");
+      if (window.__szabyTurnstileWidgetId !== undefined) {
+        try { window.turnstile.remove(window.__szabyTurnstileWidgetId); } catch (e) {}
       }
-    }, 200);
+      var holder = document.getElementById("szaby-turnstile");
+      if (!holder) {
+        holder = document.createElement("div");
+        holder.id = "szaby-turnstile";
+        holder.style.cssText = "position:fixed;right:0;bottom:0;width:1px;height:1px;overflow:visible;pointer-events:none;z-index:1";
+        document.body.appendChild(holder);
+      }
+      holder.innerHTML = "";
+      window.__szabyTurnstileToken = "";
+      window.__szabyTurnstileWidgetId = window.turnstile.render(holder, {
+        sitekey: window.__szabyTurnstileSiteKey,
+        callback: function (token) {
+          window.__szabyTurnstileToken = token;
+          window.__szabyTurnstileError = "";
+          finish(token);
+        },
+        "error-callback": function (code) {
+          window.__szabyTurnstileError = String(code || "error");
+          finish("");
+        },
+        "expired-callback": function () { window.__szabyTurnstileToken = ""; },
+        "timeout-callback": function () {
+          window.__szabyTurnstileError = "timeout";
+          finish("");
+        }
+      });
+      window.turnstile.execute(window.__szabyTurnstileWidgetId);
+    } catch (e) {
+      window.__szabyTurnstileError = String(e && e.message || e);
+      finish("");
+    }
+    setTimeout(function () { finish(window.__szabyTurnstileToken || ""); }, 15000);
   });
 }
 function reportBadActivity(reason) {

@@ -90,7 +90,7 @@
 
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-    <link rel="stylesheet" href="/szaby/style.css?v=20261213-black-home-v3">
+    <link rel="stylesheet" href="/szaby/style.css?v=20261213-black-modern2">
 </head>
 <body>
     <div id="custom-cursor" aria-hidden="true"></div>
@@ -99,7 +99,6 @@
     <div class="glow glow-left" aria-hidden="true"></div>
     <div class="glow glow-right" aria-hidden="true"></div>
 
-    <div id="scroll-progress" aria-hidden="true"></div>
     <main id="ui-container">
         <nav class="topbar reveal" aria-label="Oldal állapota">
             <a class="brand" href="/" aria-label="SZABY főoldal">
@@ -114,11 +113,10 @@
             </div>
         </nav>
 
-        <section id="profil" class="hero reveal reveal-delay-1" aria-label="SZABY bemutatkozás">
+        <section class="hero reveal reveal-delay-1" aria-label="SZABY bemutatkozás">
             <div class="hero-copy">
                 <p class="eyebrow"><span aria-hidden="true"></span> SAJÁT FREKVENCIA // 99</p>
                 <h1 class="hero-title"><span>SZA</span><span class="outline">BY</span></h1>
-                <p class="home-greeting"><span id="greeting-text">Üdv a frekvencián</span><span id="greeting-date"></span></p>
                 <p class="hero-lead">Nem a zaj számít. A teljesítmény, a gerinc és a valódi karakter.</p>
                 <div class="hero-meta">
                     <span><i class="fas fa-gamepad" aria-hidden="true"></i> GAMER</span>
@@ -165,7 +163,7 @@
 
         <section class="content-grid reveal reveal-delay-2">
             <div class="main-column">
-                <section id="linkek" class="panel social-panel" aria-label="Közösségi oldalak">
+                <section class="panel social-panel" aria-label="Közösségi oldalak">
                     <div class="section-heading">
                         <div>
                             <p class="card-kicker">KAPCSOLAT</p>
@@ -237,7 +235,7 @@
             </div>
 
             <aside class="side-column" aria-label="Élő állapot és zene">
-                <section id="discord" class="panel live-card discord-panel">
+                <section class="panel live-card">
                     <div class="section-heading compact">
                         <div>
                             <p class="card-kicker">DISCORD</p>
@@ -261,7 +259,7 @@
                     </div>
                 </section>
 
-                <section id="zene" class="panel music-card music-panel">
+                <section class="panel music-card">
                     <div class="section-heading compact">
                         <div>
                             <p class="card-kicker">LEJÁTSZÓ</p>
@@ -325,14 +323,6 @@
     </main>
 
     <audio id="bg-music"></audio>
-
-    <nav class="mobile-nav" aria-label="Gyors navigáció">
-        <a href="#profil"><i class="fas fa-user" aria-hidden="true"></i><span>Profil</span></a>
-        <a href="#linkek"><i class="fas fa-link" aria-hidden="true"></i><span>Linkek</span></a>
-        <a href="#discord"><i class="fab fa-discord" aria-hidden="true"></i><span>Discord</span></a>
-        <a href="#zene"><i class="fas fa-music" aria-hidden="true"></i><span>Zene</span></a>
-    </nav>
-    <button id="back-top" type="button" aria-label="Vissza a tetejére"><i class="fas fa-arrow-up" aria-hidden="true"></i></button>
 
     <div id="welcome-overlay" role="dialog" aria-modal="true" aria-labelledby="welcome-title">
         <div class="modal-box">
@@ -408,30 +398,6 @@
                 }).catch(function () {});
             }
         }
-    </script>
-    <script class="home-v3-script">
-        (function () {
-            var now = new Date();
-            var hour = now.getHours();
-            var greeting = hour < 5 ? 'Éjszakai frekvencia' : hour < 10 ? 'Jó reggelt' : hour < 18 ? 'Üdv a frekvencián' : 'Jó estét';
-            var greetingEl = document.getElementById('greeting-text');
-            var dateEl = document.getElementById('greeting-date');
-            if (greetingEl) greetingEl.textContent = greeting;
-            if (dateEl) dateEl.textContent = now.toLocaleDateString('hu-HU', { weekday: 'long', month: 'long', day: 'numeric' });
-            var progress = document.getElementById('scroll-progress');
-            var backTop = document.getElementById('back-top');
-            function onScroll() {
-                var max = document.documentElement.scrollHeight - window.innerHeight;
-                var ratio = max > 0 ? window.scrollY / max : 0;
-                if (progress) progress.style.transform = 'scaleX(' + ratio + ')';
-                if (backTop) backTop.classList.toggle('visible', window.scrollY > 650);
-            }
-            window.addEventListener('scroll', onScroll, { passive: true });
-            onScroll();
-            if (backTop) backTop.addEventListener('click', function () {
-                window.scrollTo({ top: 0, behavior: 'smooth' });
-            });
-        })();
     </script>
     <script src="/szaby/script.js"></script>
     <script src="/szaby/extra.js"></script>

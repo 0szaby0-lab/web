@@ -1701,6 +1701,7 @@ function banIp(ip, durationMs = BAN_DURATION_MS, reason = '') {
   if (typeof bindSessionsForIpBan === 'function') {
     bindSessionsForIpBan(ip, until, reason, false);
   }
+  savePersistentStateNow();
 }
 function formatRemainingBanTime(until) {
   const ms = Math.max(0, until - Date.now());
@@ -1732,6 +1733,7 @@ function unbanIp(ip) {
       if (key.startsWith(ip + '|')) vpnNotifiedIps.delete(key);
     }
   }
+  savePersistentStateNow();
 }
 
 
@@ -2550,6 +2552,7 @@ function banDevice({
   if (ctx && ip) entry.contexts.set(ip, ctx);
   if (!entry.bannedAt) entry.bannedAt = Date.now();
   bannedDevices.set(key, entry);
+  savePersistentStateNow();
   return { key, ...entry };
 }
 // IP tiltásakor az IP-hez ismert eszköz is tiltás alá kerül.
@@ -2572,6 +2575,7 @@ function banPermanentIp(ip, reason = '') {
   if (typeof bindSessionsForIpBan === 'function') {
     bindSessionsForIpBan(ip, Infinity, reason, true);
   }
+  savePersistentStateNow();
 }
 function unbanPermanentIp(ip) {
   permanentBannedIPs.delete(ip);
@@ -2583,6 +2587,7 @@ function unbanPermanentIp(ip) {
   if (typeof clearSessionBansForIp === 'function') {
     clearSessionBansForIp(ip);
   }
+  savePersistentStateNow();
 }
 // Eszköz feloldása az összekötött IP-k és sessionök tiltását is oldja.
 function unbanDevice(key) {
@@ -2606,6 +2611,7 @@ function unbanDevice(key) {
   if (typeof clearSessionBansForDevice === 'function') {
     clearSessionBansForDevice(key, entry);
   }
+  savePersistentStateNow();
   return true;
 }
 function unbanDevicesForIp(ip) {
@@ -3366,6 +3372,7 @@ function resetDevtoolsAttemptsById(id) {
     unbanDevicesForIp(ip);
   }
   for (const hash of deviceIdHashes) unbanDevice(hash);
+  savePersistentStateNow();
   return { ips, deviceIdHashes };
 }
 
@@ -5861,6 +5868,13 @@ process.on('unhandledRejection', err => {
 const TURSO_DATABASE_URL = (process.env.M_TURSO_DATABASE_URL || '').trim();
 const TURSO_AUTH_TOKEN = (process.env.N_TURSO_AUTH_TOKEN || '').trim();
 let tursoLastSnapshotHash = '';
+let tursoSaveChain = Promise.resolve();
+function savePersistentStateNow() {
+  tursoSaveChain = tursoSaveChain
+    .then(() => savePersistentState())
+    .catch(e => console.error('Turso azonnali mentési hiba:', e.message));
+  return tursoSaveChain;
+}
 function tursoEnabled() { return !!(TURSO_DATABASE_URL && TURSO_AUTH_TOKEN); }
 async function tursoExecute(sql, args = []) {
   const base = TURSO_DATABASE_URL.replace(/^libsql:\/\//, 'https://').replace(/\/$/, '');

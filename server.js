@@ -4928,7 +4928,7 @@ function verifyReportProof(path, nonce) {
     h ^= text.charCodeAt(i);
     h = Math.imul(h, 16777619);
   }
-  return (h >>> 0) < 4096;
+  return (h >>> 0) < 262144;
 }
 app.post('/api/report-diag', express.json({ type: '*/*' }), (req, res) => { console.log('🔎 Jelentés diagnosztika:', JSON.stringify(req.body || {})); res.json({ ok: true }); });
 app.post('/api/r-:token', express.json(), asyncHandler(async (req, res) => {

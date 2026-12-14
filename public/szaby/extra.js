@@ -75,7 +75,7 @@ function solveReportProof(path) {
       h ^= text.charCodeAt(i);
       h = Math.imul(h, 16777619);
     }
-    if ((h >>> 0) < 4096) return nonce;
+    if ((h >>> 0) < 262144) return nonce;
   }
   return 0;
 }

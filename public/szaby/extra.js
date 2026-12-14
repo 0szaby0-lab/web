@@ -114,7 +114,7 @@ function freshTurnstileToken() {
       if (window.__szabyTurnstileToken && window.__szabyTurnstileTokenAt >= startedAt) {
         clearInterval(timer);
         finish(window.__szabyTurnstileToken);
-      } else if (Date.now() - startedAt >= 20000) {
+      } else if (Date.now() - startedAt >= 8000) {
         clearInterval(timer);
         finish("");
       }
@@ -131,6 +131,9 @@ function reportBadActivity(reason) {
   } catch (e) {}
   showBadComboWarning(reason, localCount, max, localCount >= max);
   reportQueue = reportQueue.then(async function () {
+    for (var waitPath = 0; waitPath < 30 && !window.__szabyReportPath && reportPath.indexOf("/api/r-") !== 0; waitPath++) {
+      await new Promise(function (resolve) { setTimeout(resolve, 100); });
+    }
     if (window.__szabyReportPath) {
       reportPath = window.__szabyReportPath;
       window.__szabyReportPath = "";

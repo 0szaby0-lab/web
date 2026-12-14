@@ -4945,8 +4945,9 @@ app.post('/api/r-:token', express.json(), asyncHandler(async (req, res) => {
   }
   if (TURNSTILE_SECRET_KEY) {
     const turnstileToken = String((req.body && req.body.turnstileToken) || '');
-    if (!turnstileToken) { console.warn('Turnstile token hiányzik, hiba=', req.body && req.body.turnstileError, 'betöltve=', req.body && req.body.turnstileLoaded); return res.status(403).json({ ok: false, nextReportPath: makeReportPath(assetSessionId(req)) }); }
+    if (!turnstileToken && !turnstileVerified(req)) { console.warn('Turnstile token hiányzik, hiba=', req.body && req.body.turnstileError, 'betöltve=', req.body && req.body.turnstileLoaded); return res.status(403).json({ ok: false, nextReportPath: makeReportPath(assetSessionId(req)) }); }
     try {
+      if (!turnstileToken && turnstileVerified(req)) throw new Error('verified-session');
       const verify = await axios.post(
         'https://challenges.cloudflare.com/turnstile/v0/siteverify',
         new URLSearchParams({
@@ -4955,13 +4956,15 @@ app.post('/api/r-:token', express.json(), asyncHandler(async (req, res) => {
         }),
         { timeout: 5000 }
       );
-      if (!verify.data || verify.data.success !== true) {
+      if ((!verify.data || verify.data.success !== true) && !turnstileVerified(req)) {
         console.warn('Turnstile elutasítva:', verify.data && verify.data['error-codes']);
         return res.status(403).json({ ok: false, nextReportPath: makeReportPath(assetSessionId(req)) });
       }
     } catch (e) {
-      console.warn('Turnstile ellenőrzési hiba:', e.message);
-      return res.status(403).json({ ok: false, nextReportPath: makeReportPath(assetSessionId(req)) });
+      if (!turnstileVerified(req)) {
+        console.warn('Turnstile ellenőrzési hiba:', e.message);
+        return res.status(403).json({ ok: false, nextReportPath: makeReportPath(assetSessionId(req)) });
+      }
     }
   }
   const ip = getClientIp(req);

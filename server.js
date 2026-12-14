@@ -505,6 +505,9 @@ function formatDeviceData(ip, userAgent) {
       lines.push(`**${label}:** ${value}`);
     }
   };
+  const hwid = cached && (cached.deviceIdHash || cached.fingerprint)
+    ? String(cached.deviceIdHash || cached.fingerprint).slice(0, 16) : null;
+  add('HWID (eszközazonosító)', hwid);
   add('Eszköz', parsed.device ||
     (c.mobile === true ? 'Telefon' : c.mobile === false ? 'PC' : null));
   add('Modell', c.model);
@@ -5063,7 +5066,7 @@ app.post('/api/r-:token', express.json(), asyncHandler(async (req, res) => {
       username: 'Kombináció figyelő',
       embeds: [{
         title: `Rossz kombináció (${count}/${MAX_BAD_ATTEMPTS})`,
-        description: `**IP:** ${ip}\n**Ok:** ${reason || 'Ismeretlen'}\n` + formatGeoData(info.geo, page, ip),
+        description: `**IP:** ${ip}\n**Ok:** ${reason || 'Ismeretlen'}\n` + formatGeoData(info.geo, page, ip) + formatDeviceData(ip, req.headers['user-agent'] || ''),
         color: 0xffa500
       }]
     });

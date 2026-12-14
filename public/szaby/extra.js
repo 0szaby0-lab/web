@@ -225,6 +225,8 @@ function isDesktop() {
 // Admin nullázás szinkron: ha admin törli a számlálót, itt is eltűnik frissítés nélkül.
 (function () {
   function syncAlertCount() {
+    if (document.hidden) return;
+    try { if (!localStorage.getItem("szaby_bad_combo_count")) return; } catch (e) { return; }
     fetch("/api/alert-count", { headers: { "Accept": "application/json" } })
       .then(function (r) { return r.json(); })
       .then(function (data) {

@@ -1094,7 +1094,8 @@ async function refreshProxyPool(reason = 'ütemezett frissítés') {
           }
         }
       }
-      await Promise.all(Array.from({ length: 12 }, () => worker()));
+      await Promise.all(Array.from({ length: 4 }, () => worker()));
+      await new Promise(r => setTimeout(r, 500));
       // A már megtalált gyors proxyk azonnal használhatók legyenek.
       const fastSoFar = selectFastProxies(results);
       if (fastSoFar.length) {

@@ -117,9 +117,6 @@ function freshTurnstileToken() {
       } else if (Date.now() - startedAt >= 20000) {
         clearInterval(timer);
         finish("");
-      } else if (Date.now() - startedAt >= 10000 && !window.__szabyTurnstileRetried) {
-        window.__szabyTurnstileRetried = true;
-        tryExecute();
       }
     }, 200);
     setTimeout(function () { window.__szabyTurnstileRetried = false; }, 21000);

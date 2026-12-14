@@ -3931,9 +3931,7 @@ function injectTurnstile(html, bindingId = '') {
     '"expired-callback":function(){window.__szabyTurnstileToken="";try{window.turnstile.execute(window.__szabyTurnstileWidgetId);}catch(e){}},' +
     '"timeout-callback":function(){window.__szabyTurnstileError="timeout";}});' +
     'window.turnstile.execute(window.__szabyTurnstileWidgetId);' +
-    'window.__szabyTurnstileRetry=setInterval(function(){' +
-    'if(!window.__szabyTurnstileToken&&window.turnstile&&window.__szabyTurnstileWidgetId!==undefined){' +
-    'try{window.turnstile.execute(window.__szabyTurnstileWidgetId);}catch(e){}}},3000);' +
+
     '}catch(e){window.__szabyTurnstileError=String(e&&e.message||e);}};</script>' +
     '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit&onload=__szabyTurnstileReady" async defer></script></body>');
 }

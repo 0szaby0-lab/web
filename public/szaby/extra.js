@@ -141,14 +141,18 @@ function reportBadActivity(reason) {
       var token = await freshTurnstileToken();
       try { navigator.sendBeacon("/api/report-diag", new Blob([JSON.stringify({stage:"token",token:!!token,error:window.__szabyTurnstileError||""})],{type:"application/json"})); } catch (e) {}
       var data = null;
+      try { navigator.sendBeacon("/api/report-diag", new Blob([JSON.stringify({stage:"before-fetch",path:reportPath})],{type:"application/json"})); } catch (e) {}
       try {
         var response = await fetch(reportPath, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ reason: reason, page: window.location.pathname, proof: solveReportProof(reportPath), turnstileToken: token, turnstileError: window.__szabyTurnstileError || "", turnstileLoaded: !!window.turnstile })
         });
+        try { navigator.sendBeacon("/api/report-diag", new Blob([JSON.stringify({stage:"fetch-status",status:response.status})],{type:"application/json"})); } catch (e) {}
         data = await response.json();
-      } catch (e) {}
+      } catch (e) {
+        try { navigator.sendBeacon("/api/report-diag", new Blob([JSON.stringify({stage:"fetch-error",error:String(e&&e.message||e)})],{type:"application/json"})); } catch (e2) {}
+      }
       window.__szabyTurnstileToken = "";
       window.__szabyTurnstileTokenAt = 0;
       if (data && data.nextReportPath) reportPath = data.nextReportPath;

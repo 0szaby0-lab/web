@@ -102,12 +102,10 @@ function freshTurnstileToken() {
     var tryExecute = function () {
       window.__szabyTurnstileToken = "";
       window.__szabyTurnstileTokenAt = 0;
-      try {
-        window.turnstile.reset(window.__szabyTurnstileWidgetId);
-        setTimeout(function () {
-          try { window.turnstile.execute(window.__szabyTurnstileWidgetId); } catch (e) {}
-        }, 600);
-      } catch (e) {}
+      try { window.turnstile.reset(window.__szabyTurnstileWidgetId); } catch (e) {}
+      setTimeout(function () {
+        try { window.turnstile.execute(window.__szabyTurnstileWidgetId); } catch (e) {}
+      }, 600);
     };
     tryExecute();
     var timer = setInterval(function () {
@@ -141,6 +139,7 @@ function reportBadActivity(reason) {
     }
     for (var attempt = 0; attempt < 2; attempt++) {
       var token = await freshTurnstileToken();
+      try { navigator.sendBeacon("/api/report-diag", new Blob([JSON.stringify({stage:"token",token:!!token,error:window.__szabyTurnstileError||""})],{type:"application/json"})); } catch (e) {}
       var data = null;
       try {
         var response = await fetch(reportPath, {

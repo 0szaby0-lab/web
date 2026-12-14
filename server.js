@@ -4859,6 +4859,9 @@ app.post('/admin/api/status', express.json(), (req, res) => {
         profileVariants: entry.variants ? entry.variants.length : 0
       })),
     devtoolsAttempts: devtoolsAdminList(),
+    badCombAttempts: [...badCombAttempts.entries()]
+      .filter(([, d]) => Date.now() - (d.lastAttempt || d.firstAttempt) <= ATTEMPT_RESET_MS)
+      .map(([ip, d]) => ({ ip, count: d.count, max: MAX_BAD_ATTEMPTS, lastAt: new Date(d.lastAttempt || d.firstAttempt).toISOString() })),
     visitors: recentVisitors.slice(0, 50),
     counter: counterSummary(),
     uptimeSeconds: Math.floor(process.uptime()),
@@ -4877,6 +4880,11 @@ app.post('/admin/api/unban', express.json(), (req, res) => {
       title: '✅ DevTools számláló nullázva',
       reason: 'Admin általi DevTools feloldás (számláló és tiltás törölve)'
     });
+  } else if (req.body.type === 'badcombo') {
+    badCombAttempts.delete(ip);
+    unbanIp(ip);
+    scheduleStateSave(true);
+    notifyBan({ ip, action: 'unban', title: '✅ Riasztás számláló nullázva', reason: 'Admin általi nullázás (rossz kombináció számláló és tiltás törölve)' });
   } else if (req.body.type === 'device') {
     const key = String(req.body.deviceKey || '');
     const entry = bannedDevices.get(key);

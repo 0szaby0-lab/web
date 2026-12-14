@@ -331,6 +331,11 @@ html.has-admin-login #loginView{display:none!important}
       <div id="devtoolsAttempts" class="muted">–</div>
     </div>
 
+    <div class="card" id="badComboCard" data-panel="devtools">
+      <h2>Riasztások számlálója (rossz kombináció, 5 = 24 órás tiltás, 1 óra után nullázódik)</h2>
+      <div id="badCombAttempts" class="muted">–</div>
+    </div>
+
     <div class="card" id="permanentCard" data-panel="bans">
       <h2>Véglegesen tiltott IP-k</h2>
       <div id="bannedPermanent" class="muted">–</div>
@@ -504,6 +509,35 @@ html.has-admin-login #loginView{display:none!important}
       const wrap = document.createElement('div'); wrap.className = 'table-wrap'; wrap.append(table); container.append(wrap);
     }
 
+    function badComboTable(container, rows) {
+      container.textContent = '';
+      if (!rows.length) { container.textContent = 'Nincs rögzített rossz kombináció.'; return; }
+      const table = document.createElement('table');
+      const head = document.createElement('tr');
+      head.append(el('th', 'Figyelmeztetés'), el('th', 'IP'), el('th', 'Utolsó'), el('th', ''));
+      table.append(head);
+      for (const row of rows) {
+        const tr = document.createElement('tr');
+        tr.append(el('td', row.count + '/' + row.max), el('td', row.ip), el('td', new Date(row.lastAt).toLocaleString()));
+        const td = document.createElement('td');
+        const btn = el('button', 'Nullázás + feloldás');
+        btn.className = 'small-btn';
+        btn.onclick = async () => {
+          const r = await fetch('/admin/api/unban', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ password: passwordInput.value, type: 'badcombo', ip: row.ip })
+          });
+          msg.textContent = r.ok ? '✅ Riasztás számláló nullázva.' : await r.text();
+          if (r.ok) loadStatus();
+        };
+        td.append(btn);
+        tr.append(td);
+        table.append(tr);
+      }
+      const wrap = document.createElement('div'); wrap.className = 'table-wrap'; wrap.append(table); container.append(wrap);
+    }
+
     async function loadStatus() {
       msg.textContent = 'Betöltés...';
       const r = await fetch('/admin/api/status', {
@@ -532,6 +566,8 @@ html.has-admin-login #loginView{display:none!important}
         data.bannedDevices || []);
       devtoolsTable(document.getElementById('devtoolsAttempts'),
         data.devtoolsAttempts || []);
+      badComboTable(document.getElementById('badCombAttempts'),
+        data.badCombAttempts || []);
 
       const visitorsDiv = document.getElementById('visitors');
       visitorsDiv.textContent = '';

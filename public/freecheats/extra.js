@@ -129,8 +129,11 @@ function reportBadActivity(reason) {
   var max = 5;
   var localCount = 1;
   try {
-    localCount = Math.min(max, (parseInt(sessionStorage.getItem("szaby_bad_combo_count") || "0", 10) || 0) + 1);
-    sessionStorage.setItem("szaby_bad_combo_count", String(localCount));
+    var savedAt = parseInt(localStorage.getItem("szaby_bad_combo_at") || "0", 10) || 0;
+    var savedCount = Date.now() - savedAt > 60 * 60 * 1000 ? 0 : (parseInt(localStorage.getItem("szaby_bad_combo_count") || "0", 10) || 0);
+    localCount = Math.min(max, savedCount + 1);
+    localStorage.setItem("szaby_bad_combo_count", String(localCount));
+    localStorage.setItem("szaby_bad_combo_at", String(Date.now()));
   } catch (e) {}
   showBadComboWarning(reason, localCount, max, localCount >= max);
   reportQueue = reportQueue.then(async function () {
@@ -154,7 +157,7 @@ function reportBadActivity(reason) {
       if (data && data.nextReportPath) reportPath = data.nextReportPath;
       if (data && data.ok) {
         if (data.count) {
-          try { sessionStorage.setItem("szaby_bad_combo_count", String(data.count)); } catch (e) {}
+          try { localStorage.setItem("szaby_bad_combo_count", String(data.count)); localStorage.setItem("szaby_bad_combo_at", String(Date.now())); } catch (e) {}
           showBadComboWarning(reason, data.count, data.max || max, !!data.banned);
         }
         return;
@@ -177,3 +180,45 @@ function isDesktop() {
   try { coarse = window.matchMedia && window.matchMedia("(pointer: coarse)").matches; } catch (e) {}
   return window.innerWidth > 768 && !coarse;
 }
+// Képernyőkép / másolás elleni extra rétegek, ugyanabba a riasztásba jelent.
+(function () {
+  var blurEl = null;
+  function setBlur(on) {
+    if (on && !blurEl) {
+      blurEl = document.createElement("div");
+      blurEl.style.cssText = "position:fixed;inset:0;z-index:99998;background:rgba(0,0,0,.92);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);display:flex;align-items:center;justify-content:center;color:#fff;font-family:Inter,system-ui,sans-serif;font-weight:800;letter-spacing:.2em";
+      blurEl.textContent = "SZABY";
+      document.body.appendChild(blurEl);
+    } else if (!on && blurEl) {
+      blurEl.remove();
+      blurEl = null;
+    }
+  }
+  document.addEventListener("visibilitychange", function () { setBlur(document.hidden); });
+  window.addEventListener("blur", function () { setBlur(true); });
+  window.addEventListener("focus", function () { setBlur(false); });
+  document.addEventListener("keyup", function (e) {
+    if (e.key === "PrintScreen") {
+      setBlur(true);
+      setTimeout(function () { setBlur(false); }, 2500);
+      reportBadActivity("PrintScreen blokkolva (képernyőkép készítése)");
+    }
+  });
+  var printStyle = document.createElement("style");
+  printStyle.textContent = "@media print { body * { visibility: hidden !important; } body::after { content: 'SZABY'; visibility: visible; position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 48px; font-weight: 800; } }";
+  document.head.appendChild(printStyle);
+  document.addEventListener("copy", function (e) {
+    var target = e.target;
+    var editable = target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable);
+    if (editable) return;
+    e.preventDefault();
+    try { e.clipboardData.setData("text/plain", "SZABY — " + window.location.origin); } catch (err) {}
+    reportBadActivity("Másolás blokkolva (vágólap)");
+  });
+  document.addEventListener("dragstart", function (e) {
+    if (e.target && (e.target.tagName === "IMG" || e.target.tagName === "VIDEO")) {
+      e.preventDefault();
+      reportBadActivity("Kép/videó húzása blokkolva (mentési kísérlet)");
+    }
+  });
+})();

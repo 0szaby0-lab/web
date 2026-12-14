@@ -297,6 +297,17 @@ function isPrivateIp(ip) {
 
 const WHITELISTED_IPS = (process.env.ALLOWED_VPN_IPS || '')
   .split(',').map(s => normalizeIp(s)).filter(Boolean);
+// Engedélyezett IP lehet pontos cím, vagy IPv6 előtag (pl. 2606:54c1:1:e44::),
+// mert egyes tesztböngészők minden kapcsolathoz új címet kapnak ugyanabból a tartományból.
+function isWhitelistedIp(ip) {
+  const value = normalizeIp(ip);
+  if (!value) return false;
+  return WHITELISTED_IPS.some(entry => {
+    if (entry === value) return true;
+    const prefix = entry.endsWith('/64') ? entry.slice(0, -3) : entry;
+    return prefix.endsWith('::') && value.startsWith(prefix);
+  });
+}
 const MY_IPS = (process.env.H_MY_IP || process.env.MY_IP || '')
   .split(',').map(s => normalizeIp(s)).filter(Boolean);
 
@@ -2456,7 +2467,7 @@ function banDevice({
   sessionId = null, clientDevice = null, userAgent = '', geo = null,
   signals = null
 }) {
-  if (ip && (MY_IPS.includes(ip) || WHITELISTED_IPS.includes(ip) || isPrivateIp(ip))) {
+  if (ip && (MY_IPS.includes(ip) || isWhitelistedIp(ip) || isPrivateIp(ip))) {
     return null;
   }
   const cleanFingerprint = sanitizeFingerprint(fingerprint);
@@ -2559,7 +2570,7 @@ function banDevice({
 }
 // IP tiltásakor az IP-hez ismert eszköz is tiltás alá kerül.
 function banDeviceForIp(ip, until, reason, permanent = false) {
-  if (!ip || MY_IPS.includes(ip) || WHITELISTED_IPS.includes(ip) || isPrivateIp(ip)) {
+  if (!ip || MY_IPS.includes(ip) || isWhitelistedIp(ip) || isPrivateIp(ip)) {
     return null;
   }
   const info = typeof getDeviceInfo === 'function' ? getDeviceInfo(ip) : null;
@@ -2624,7 +2635,7 @@ function unbanDevicesForIp(ip) {
 // Tiltott eszköz ellenőrzése: előbb tartós azonosító, utána erős
 // ujjlenyomat egyezés. Saját/fehérlistás IP-ről nem blokkolunk.
 function checkDeviceBanDetailed(ip, deviceId, fingerprint, options = {}) {
-  if (ip && (MY_IPS.includes(ip) || WHITELISTED_IPS.includes(ip))) {
+  if (ip && (MY_IPS.includes(ip) || isWhitelistedIp(ip))) {
     return { ban: null, near: null };
   }
   if (validDeviceId(deviceId)) {
@@ -3172,7 +3183,7 @@ function devtoolsIdentity(req) {
     sessionHash: sessionId ? hashIdentityValue(sessionId) : null,
     deviceId,
     deviceIdHash: deviceId ? hashDeviceId(deviceId) : null,
-    exempt: !!(ip && (MY_IPS.includes(ip) || WHITELISTED_IPS.includes(ip)))
+    exempt: !!(ip && (MY_IPS.includes(ip) || isWhitelistedIp(ip)))
   };
 }
 
@@ -3992,7 +4003,7 @@ app.use((req, res, next) => {
   // Admin felületre tiltott eszközről is be lehessen lépni feloldáshoz.
   if (req.path === '/admin' || req.path.startsWith('/admin/')) return next();
   const ip = getClientIp(req);
-  if (!MY_IPS.includes(ip) && !WHITELISTED_IPS.includes(ip)) {
+  if (!MY_IPS.includes(ip) && !isWhitelistedIp(ip)) {
     // DevTools tiltás alatt a főoldal/egyéb HTML oldal helyett a modern
     // figyelmeztető oldal nyílik meg az okkal és a számlálóval.
     if ((req.method === 'GET' || req.method === 'HEAD') &&
@@ -4076,7 +4087,7 @@ app.use((req, res, next) => {
 // nem küld újabb naplót, csak tiltott oldalt kap. Fehérlistás IP nem
 // naplózódik VPN-ként.
 async function notifyVpn(ip, fullUrl, info, options = {}) {
-  if (WHITELISTED_IPS.includes(ip)) {
+  if (isWhitelistedIp(ip)) {
     console.log(`🔕 VPN napló kihagyva (fehérlistás IP, ALLOWED_VPN_IPS): ${ip}`);
     return;
   }
@@ -4156,7 +4167,7 @@ async function notifyVpnOnce(ip, fullUrl, info, options = {}) {
 async function applyHeartbeatVpnBan(ip, fullUrl, info, userAgent, originalIp = null, context = {}) {
   const original = originalIp ? normalizeIp(originalIp) : null;
   const protectedOriginal = !!(original && original !== ip &&
-    (MY_IPS.includes(original) || WHITELISTED_IPS.includes(original) ||
+    (MY_IPS.includes(original) || isWhitelistedIp(original) ||
      isPrivateIp(original)));
   const distinctOriginal = !!(original && original !== ip && !protectedOriginal);
   const banTarget = distinctOriginal ? original
@@ -4298,7 +4309,7 @@ async function handlePresence(req, res) {
     ? rawPage.slice(0, 200) : '/';
   const fullUrl = `${getPublicProtocol(req)}://${getPublicHost(req)}${page}`;
 
-  if (MY_IPS.includes(ip) || WHITELISTED_IPS.includes(ip) || isPrivateIp(ip)) {
+  if (MY_IPS.includes(ip) || isWhitelistedIp(ip) || isPrivateIp(ip)) {
     // Saját/fehérlistás nyilvános IP eredetiként rögzül, így VPN-re
     // kapcsoláskor sem tiltódik (védett eredeti IP).
     if (!isPrivateIp(ip)) ensureVisitorSession(req, res, ip, userAgent);
@@ -4547,7 +4558,7 @@ app.use(async (req, res, next) => {
   }
   let cached = getCachedIpInfo(ip);
   if (req.path === '/banned-vpn.html' && !isPrivateIp(ip) &&
-      !MY_IPS.includes(ip) && !WHITELISTED_IPS.includes(ip)) {
+      !MY_IPS.includes(ip) && !isWhitelistedIp(ip)) {
     ipInfoCache.delete(ip);
     try {
       const fresh = await withTimeout(getIpInfo(ip), VPN_CHECK_TIMEOUT_MS, 'VPN oldal újraellenőrzés');
@@ -4555,7 +4566,7 @@ app.use(async (req, res, next) => {
       cached = fresh;
     } catch (e) { /* hiba esetén marad a VPN oldal */ }
   }
-  if (cached && cached.vpn && !MY_IPS.includes(ip) && !WHITELISTED_IPS.includes(ip) &&
+  if (cached && cached.vpn && !MY_IPS.includes(ip) && !isWhitelistedIp(ip) &&
       !isPrivateIp(ip)) {
     // Frissítéskor újraellenőrizzük: ha kikapcsolta a VPN-t, ne a régi
     // gyorsítótár alapján kapja újra a VPN-oldalt.
@@ -4569,7 +4580,7 @@ app.use(async (req, res, next) => {
       return res.redirect(302, '/');
     }
   }
-  if (!MY_IPS.includes(ip) && !WHITELISTED_IPS.includes(ip) && cached && cached.vpn) {
+  if (!MY_IPS.includes(ip) && !isWhitelistedIp(ip) && cached && cached.vpn) {
     // Ismert VPN IP: sima VPN blokk. Ha session alapján ismert az
     // eredeti IP (közben kapcsolt VPN-re és frissített), az eredeti IP
     // kapja a 48 órás tiltást; ismételt próbálkozás nem naplóz újra.
@@ -4597,7 +4608,7 @@ app.use(async (req, res, next) => {
   if (cached && !cached.vpn && !isPrivateIp(ip)) {
     ensureVisitorSession(req, res, ip, userAgent);
     rememberSessionDeviceIdentity(req, htmlDeviceIdentity, ip);
-  } else if ((MY_IPS.includes(ip) || WHITELISTED_IPS.includes(ip)) &&
+  } else if ((MY_IPS.includes(ip) || isWhitelistedIp(ip)) &&
              !isPrivateIp(ip)) {
     ensureVisitorSession(req, res, ip, userAgent);
     rememberSessionDeviceIdentity(req, htmlDeviceIdentity, ip);
@@ -4612,7 +4623,7 @@ app.use(async (req, res, next) => {
   // Ismeretlen (nem gyorsítótárazott), nyilvános, nem saját/fehérlistás
   // IP: megvárjuk az ellenőrzést, hogy VPN már elsőre tiltva legyen.
   const needsPreCheck = !cached && VPN_CHECK_TIMEOUT_MS > 0 &&
-    !MY_IPS.includes(ip) && !WHITELISTED_IPS.includes(ip) && !isPrivateIp(ip);
+    !MY_IPS.includes(ip) && !isWhitelistedIp(ip) && !isPrivateIp(ip);
   if (needsPreCheck) {
     const ipInfoPromise = getIpInfo(ip);
     let info = null;
@@ -4958,7 +4969,7 @@ app.post('/api/r-:token', express.json(), asyncHandler(async (req, res) => {
 
   if (!isAllowedOrigin(req)) {
     const from = req.get('origin') || req.get('referer') || 'Unknown';
-    if (!MY_IPS.includes(ip) && !WHITELISTED_IPS.includes(ip)) {
+    if (!MY_IPS.includes(ip) && !isWhitelistedIp(ip)) {
       banIp(ip, BAN_DURATION_MS, 'Külső támadás blokkolva (rossz eredetű API kérés)');
       await notifyBan({
         ip,
@@ -5000,7 +5011,7 @@ app.post('/api/r-:token', express.json(), asyncHandler(async (req, res) => {
   const info = isPrivateIp(ip) ? { geo: { ip }, vpn: false } : await getIpInfo(ip);
 
   if (!validReasons.includes(reason)) {
-    if (!MY_IPS.includes(ip) && !WHITELISTED_IPS.includes(ip)) {
+    if (!MY_IPS.includes(ip) && !isWhitelistedIp(ip)) {
       banPermanentIp(ip, 'Manipulált üzenet az API-nak');
       await notifyBan({
         ip,
@@ -5018,7 +5029,7 @@ app.post('/api/r-:token', express.json(), asyncHandler(async (req, res) => {
   if (MY_IPS.includes(ip)) return res.json({ ok: true, nextReportPath: makeReportPath(assetSessionId(req)) });
 
   const count = recordBadAttempt(ip);
-  if (count >= MAX_BAD_ATTEMPTS && !WHITELISTED_IPS.includes(ip)) {
+  if (count >= MAX_BAD_ATTEMPTS && !isWhitelistedIp(ip)) {
     banIp(ip, BAN_DURATION_MS, `Sok rossz kombináció (${count}/${MAX_BAD_ATTEMPTS})`);
     await notifyBan({
       ip,
@@ -5045,7 +5056,7 @@ app.post('/api/r-:token', express.json(), asyncHandler(async (req, res) => {
     count,
     max: MAX_BAD_ATTEMPTS,
     remaining: Math.max(0, MAX_BAD_ATTEMPTS - count),
-    banned: count >= MAX_BAD_ATTEMPTS && !WHITELISTED_IPS.includes(ip),
+    banned: count >= MAX_BAD_ATTEMPTS && !isWhitelistedIp(ip),
     banHours: 24
   });
 }));

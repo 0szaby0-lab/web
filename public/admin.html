@@ -305,7 +305,7 @@ html.has-admin-login #loginView{display:none!important}
       <div class="admin-tools">
         <button id="exportBtn" type="button">Adatok exportálása</button>
         <button id="copySummaryBtn" type="button">Összesítés másolása</button>
-        <label class="auto-refresh"><input id="autoRefresh" type="checkbox" checked> Automatikus frissítés 30 mp</label>
+        <label class="auto-refresh"><input id="autoRefresh" type="checkbox" checked> Automatikus frissítés 10 mp</label>
       </div>
       <p class="muted" id="lastUpdated">Még nincs frissítve.</p>
       <h2 class="activity-title">Legutóbbi események</h2>
@@ -644,7 +644,7 @@ html.has-admin-login #loginView{display:none!important}
       clearInterval(autoRefreshTimer);
       autoRefreshTimer = setInterval(() => {
         if (!appView.hidden && document.getElementById('autoRefresh').checked) loadStatus();
-      }, 30000);
+      }, 10000);
     }
 
     function filterAdminRows() {

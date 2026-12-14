@@ -311,7 +311,7 @@ function isWhitelistedIp(ip) {
 const MY_IPS = (process.env.H_MY_IP || process.env.MY_IP || '')
   .split(',').map(s => normalizeIp(s)).filter(Boolean);
 
-const DISCORD_LOGGING_ENABLED = false; // egyelőre kikapcsolva, blokkolás marad
+const DISCORD_LOGGING_ENABLED = process.env.DISCORD_LOGGING === 'true';
 async function postWebhook(url, payload) {
   if (!DISCORD_LOGGING_ENABLED) return;
   const label = payload?.embeds?.[0]?.title || payload?.username || 'üzenet';

@@ -3921,7 +3921,7 @@ function sendBannedPage(res, page, ip, infoOverride) {
 function injectTurnstile(html, bindingId = '') {
   if (!TURNSTILE_SITE_KEY || !html.includes('</body>')) return html;
   return html.replace('</body>',
-    '<div id="szaby-turnstile" style="position:fixed;right:0;bottom:0;width:1px;height:1px;overflow:visible;pointer-events:none;z-index:1"></div>' +
+    '<div id="szaby-turnstile" style="position:fixed;right:12px;bottom:12px;z-index:9999"></div>' +
      '<script>window.__szabyTurnstileToken="";window.__szabyTurnstileError="";window.__szabyTurnstileSiteKey="' + TURNSTILE_SITE_KEY.replace(/[^A-Za-z0-9_-]/g, '') + '";window.__szabyReportPath="' + (bindingId ? makeReportPath(bindingId) : '') + '";' +
     'window.__szabyTurnstileReady=function(){try{' +
     'window.__szabyTurnstileWidgetId=window.turnstile.render("#szaby-turnstile",{sitekey:"' +

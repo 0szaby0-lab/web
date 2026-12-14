@@ -3134,14 +3134,15 @@ function savePermanentBans() {
 
 const badCombAttempts = new Map();
 const MAX_BAD_ATTEMPTS = 5;
-const ATTEMPT_RESET_MS = 24 * 60 * 60 * 1000;
+const ATTEMPT_RESET_MS = 60 * 60 * 1000;
 function recordBadAttempt(ip) {
-  const data = badCombAttempts.get(ip) || { count: 0, firstAttempt: Date.now() };
-  if (Date.now() - data.firstAttempt > ATTEMPT_RESET_MS) {
+  const data = badCombAttempts.get(ip) || { count: 0, firstAttempt: Date.now(), lastAttempt: 0 };
+  if (Date.now() - (data.lastAttempt || data.firstAttempt) > ATTEMPT_RESET_MS) {
     data.count = 0;
     data.firstAttempt = Date.now();
   }
   data.count++;
+  data.lastAttempt = Date.now();
   badCombAttempts.set(ip, data);
   return data.count;
 }
@@ -4930,7 +4931,6 @@ function verifyReportProof(path, nonce) {
   }
   return (h >>> 0) < 2147483648;
 }
-app.post('/api/report-diag', express.json({ type: '*/*' }), (req, res) => { console.log('🔎 Jelentés diagnosztika:', JSON.stringify(req.body || {})); res.json({ ok: true }); });
 app.post('/api/r-:token', express.json(), asyncHandler(async (req, res) => {
   console.log('📩 Jelentés érkezett, token:', !!(req.body && req.body.turnstileToken), 'hiba:', (req.body && req.body.turnstileError) || '-', 'betöltve:', !!(req.body && req.body.turnstileLoaded));
   if (!verifyReportToken(req, req.params.token)) { console.warn('Jelentés elutasítva: érvénytelen vagy már használt jelentési út'); return res.status(403).json({ ok: false, nextReportPath: makeReportPath(assetSessionId(req, res, true)) }); }

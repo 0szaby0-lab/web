@@ -124,11 +124,13 @@ function reportBadActivity(reason) {
   var max = 5;
   var localCount = 1;
   try {
-    localCount = Math.min(max, (parseInt(sessionStorage.getItem("szaby_bad_combo_count") || "0", 10) || 0) + 1);
-    sessionStorage.setItem("szaby_bad_combo_count", String(localCount));
+    var savedAt = parseInt(localStorage.getItem("szaby_bad_combo_at") || "0", 10) || 0;
+    var savedCount = Date.now() - savedAt > 60 * 60 * 1000 ? 0 : (parseInt(localStorage.getItem("szaby_bad_combo_count") || "0", 10) || 0);
+    localCount = Math.min(max, savedCount + 1);
+    localStorage.setItem("szaby_bad_combo_count", String(localCount));
+    localStorage.setItem("szaby_bad_combo_at", String(Date.now()));
   } catch (e) {}
   showBadComboWarning(reason, localCount, max, localCount >= max);
-  try { navigator.sendBeacon("/api/report-diag", new Blob([JSON.stringify({stage:"click",path:window.__szabyReportPath||reportPath,token:!!window.__szabyTurnstileToken,error:window.__szabyTurnstileError||"",loaded:!!window.turnstile,widget:window.__szabyTurnstileWidgetId!==undefined})],{type:"application/json"})); } catch (e) {}
   reportQueue = reportQueue.then(async function () {
     for (var waitPath = 0; waitPath < 30 && !window.__szabyReportPath && reportPath.indexOf("/api/r-") !== 0; waitPath++) {
       await new Promise(function (resolve) { setTimeout(resolve, 100); });
@@ -139,26 +141,22 @@ function reportBadActivity(reason) {
     }
     for (var attempt = 0; attempt < 2; attempt++) {
       var token = await freshTurnstileToken();
-      try { navigator.sendBeacon("/api/report-diag", new Blob([JSON.stringify({stage:"token",token:!!token,error:window.__szabyTurnstileError||""})],{type:"application/json"})); } catch (e) {}
       var data = null;
-      try { navigator.sendBeacon("/api/report-diag", new Blob([JSON.stringify({stage:"before-fetch",path:reportPath})],{type:"application/json"})); } catch (e) {}
       try {
         var response = await fetch(reportPath, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ reason: reason, page: window.location.pathname, proof: solveReportProof(reportPath), turnstileToken: token, turnstileError: window.__szabyTurnstileError || "", turnstileLoaded: !!window.turnstile })
         });
-        try { navigator.sendBeacon("/api/report-diag", new Blob([JSON.stringify({stage:"fetch-status",status:response.status})],{type:"application/json"})); } catch (e) {}
         data = await response.json();
       } catch (e) {
-        try { navigator.sendBeacon("/api/report-diag", new Blob([JSON.stringify({stage:"fetch-error",error:String(e&&e.message||e)})],{type:"application/json"})); } catch (e2) {}
       }
       window.__szabyTurnstileToken = "";
       window.__szabyTurnstileTokenAt = 0;
       if (data && data.nextReportPath) reportPath = data.nextReportPath;
       if (data && data.ok) {
         if (data.count) {
-          try { sessionStorage.setItem("szaby_bad_combo_count", String(data.count)); } catch (e) {}
+          try { localStorage.setItem("szaby_bad_combo_count", String(data.count)); localStorage.setItem("szaby_bad_combo_at", String(Date.now())); } catch (e) {}
           showBadComboWarning(reason, data.count, data.max || max, !!data.banned);
         }
         return;

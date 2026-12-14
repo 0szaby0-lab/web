@@ -112,7 +112,7 @@ function freshTurnstileToken() {
       if (window.__szabyTurnstileToken && window.__szabyTurnstileTokenAt >= startedAt) {
         clearInterval(timer);
         finish(window.__szabyTurnstileToken);
-      } else if (Date.now() - startedAt >= 15000) {
+      } else if (Date.now() - startedAt >= 3000) {
         clearInterval(timer);
         finish("");
       }

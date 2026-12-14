@@ -222,3 +222,27 @@ function isDesktop() {
     }
   });
 })();
+
+// Admin nullázás szinkron: ha admin törli a számlálót, itt is eltűnik frissítés nélkül.
+(function () {
+  function syncAlertCount() {
+    fetch("/api/alert-count", { headers: { "Accept": "application/json" } })
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        try {
+          if (!data || !data.count) {
+            localStorage.removeItem("szaby_bad_combo_count");
+            localStorage.removeItem("szaby_bad_combo_at");
+            var toast = document.getElementById("szaby-bad-combo-warning");
+            if (toast) toast.style.display = "none";
+          } else {
+            localStorage.setItem("szaby_bad_combo_count", String(data.count));
+            localStorage.setItem("szaby_bad_combo_at", String(Date.now()));
+          }
+        } catch (e) {}
+      }).catch(function () {});
+  }
+  setInterval(syncAlertCount, 15000);
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) syncAlertCount(); });
+  window.addEventListener("focus", syncAlertCount);
+})();

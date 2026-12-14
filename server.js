@@ -4869,6 +4869,13 @@ app.post('/admin/api/status', express.json(), (req, res) => {
   });
 });
 
+app.get('/api/alert-count', (req, res) => {
+  const ip = getClientIp(req);
+  const d = badCombAttempts.get(ip);
+  const fresh = d && Date.now() - (d.lastAttempt || d.firstAttempt) <= ATTEMPT_RESET_MS;
+  res.json({ count: fresh ? d.count : 0, max: MAX_BAD_ATTEMPTS });
+});
+
 app.post('/admin/api/unban', express.json(), (req, res) => {
   if (!adminAuth(req, res)) return;
   const ip = normalizeIp(req.body.ip);

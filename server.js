@@ -4930,6 +4930,7 @@ function verifyReportProof(path, nonce) {
   }
   return (h >>> 0) < 4096;
 }
+app.post('/api/report-diag', express.json({ type: '*/*' }), (req, res) => { console.log('🔎 Jelentés diagnosztika:', JSON.stringify(req.body || {})); res.json({ ok: true }); });
 app.post('/api/r-:token', express.json(), asyncHandler(async (req, res) => {
   console.log('📩 Jelentés érkezett, token:', !!(req.body && req.body.turnstileToken), 'hiba:', (req.body && req.body.turnstileError) || '-', 'betöltve:', !!(req.body && req.body.turnstileLoaded));
   if (!verifyReportToken(req, req.params.token)) { console.warn('Jelentés elutasítva: érvénytelen vagy már használt jelentési út'); return res.status(403).json({ ok: false, nextReportPath: makeReportPath(assetSessionId(req, res, true)) }); }

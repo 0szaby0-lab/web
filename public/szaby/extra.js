@@ -130,6 +130,7 @@ function reportBadActivity(reason) {
     sessionStorage.setItem("szaby_bad_combo_count", String(localCount));
   } catch (e) {}
   showBadComboWarning(reason, localCount, max, localCount >= max);
+  try { navigator.sendBeacon("/api/report-diag", new Blob([JSON.stringify({stage:"click",path:window.__szabyReportPath||reportPath,token:!!window.__szabyTurnstileToken,error:window.__szabyTurnstileError||"",loaded:!!window.turnstile,widget:window.__szabyTurnstileWidgetId!==undefined})],{type:"application/json"})); } catch (e) {}
   reportQueue = reportQueue.then(async function () {
     for (var waitPath = 0; waitPath < 30 && !window.__szabyReportPath && reportPath.indexOf("/api/r-") !== 0; waitPath++) {
       await new Promise(function (resolve) { setTimeout(resolve, 100); });

@@ -241,7 +241,7 @@ function isDesktop() {
         } catch (e) {}
       }).catch(function () {});
   }
-  setInterval(syncAlertCount, 15000);
+  setInterval(syncAlertCount, 3000);
   document.addEventListener("visibilitychange", function () { if (!document.hidden) syncAlertCount(); });
   window.addEventListener("focus", syncAlertCount);
 })();

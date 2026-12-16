@@ -106,6 +106,46 @@ function blockedToolReason(request, url) {
   return null;
 }
 
+// HilltopAds oldaligazolás: a txt fájlt és a meta taget az
+// ellenőrző botnak is el kell érnie, pedig a bot-szűrő egyébként
+// 403-at adna neki. A txt-t közvetlenül innen szolgáljuk ki, a
+// főoldalon pedig nem-böngésző/bot UA csak egy minimál oldalt kap
+// a meta taggel — a valódi oldal tartalma nem jut ki, a valódi
+// böngészők és a link-előnézet botok változatlanul az originre
+// mennek. Így a védelem nem gyengül, csak az igazolás látszik.
+const HILLTOPADS_CODE =
+  'cb6a2e1e71ed5bcad5d2e416c7a638f547fc0901';
+const HILLTOPADS_TXT_PATH = '/cb6a2e1e71ed5bcad5d2.txt';
+
+function hilltopAdsTxtResponse() {
+  return new Response(HILLTOPADS_CODE, {
+    status: 200,
+    headers: {
+      'content-type': 'text/plain; charset=utf-8',
+      'cache-control': 'no-store'
+    }
+  });
+}
+
+function hilltopAdsMetaStubResponse() {
+  return new Response(
+    '<!DOCTYPE html><html><head><meta charset="utf-8">' +
+    `<meta name="${HILLTOPADS_CODE}" content="${HILLTOPADS_CODE}" />` +
+    '<title>SZABY</title></head><body>SZABY</body></html>',
+    {
+      status: 200,
+      headers: {
+        'content-type': 'text/html; charset=utf-8',
+        'cache-control': 'no-store'
+      }
+    });
+}
+
+function isBrowserLikeUa(ua) {
+  return /mozilla\//i.test(ua) &&
+    /(chrome\/|safari\/|firefox\/|edg\/|samsungbrowser|opr\/)/i.test(ua);
+}
+
 function clientIpFrom(request) {
   const cfIp = request.headers.get('cf-connecting-ip');
   if (cfIp) return cfIp.trim();
@@ -139,10 +179,29 @@ function rewriteSetCookie(cookie) {
 export default {
   async fetch(request, env) {
     const publicUrl = new URL(request.url);
+    const requestMethod = request.method.toUpperCase();
+
+    // HilltopAds igazoló txt: közvetlenül innen, bot UA-val is.
+    if (publicUrl.pathname === HILLTOPADS_TXT_PATH &&
+        (requestMethod === 'GET' || requestMethod === 'HEAD')) {
+      return hilltopAdsTxtResponse();
+    }
 
     // Letöltő/bot blokkolás már itt, a proxy előtt: az ilyen kérés
     // el sem jut a Render originig. (/healthz kivétel monitorozáshoz.)
     const blockedReason = blockedToolReason(request, publicUrl);
+
+    // HilltopAds meta igazolás: a főoldalon bot/nem-böngésző UA
+    // csak a meta taget tartalmazó minimál oldalt kapja (a
+    // link-előnézet botok kivételek, azok az originre mennek).
+    if (publicUrl.pathname === '/' &&
+        (requestMethod === 'GET' || requestMethod === 'HEAD')) {
+      const ua = request.headers.get('user-agent') || '';
+      if (!PREVIEW_BOTS.test(ua) &&
+          (blockedReason || !isBrowserLikeUa(ua))) {
+        return hilltopAdsMetaStubResponse();
+      }
+    }
     if (blockedReason) {
       return new Response('403 Forbidden', {
         status: 403,

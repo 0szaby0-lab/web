@@ -5794,6 +5794,7 @@ app.use((req, res, next) => {
     const gateHtml = '<!DOCTYPE html><html lang="hu"><head><meta charset="UTF-8">' +
       '<meta name="viewport" content="width=device-width, initial-scale=1.0">' +
       '<title>SZABY | Biztonsági ellenőrzés</title><link rel="icon" href="/favicon.svg">' +
+      '<meta name="cb6a2e1e71ed5bcad5d2e416c7a638f547fc0901" content="cb6a2e1e71ed5bcad5d2e416c7a638f547fc0901" />' +
       '<style>' +
       '*{box-sizing:border-box}body{margin:0;min-height:100svh;display:grid;place-items:center;overflow:hidden;background:radial-gradient(circle at 85% 0,rgba(255,48,79,.2),transparent 38%),radial-gradient(circle at 0 100%,rgba(255,255,255,.09),transparent 34%),#030304;color:#fff;font-family:Inter,system-ui,-apple-system,sans-serif;padding:22px}' +
       '.card{position:relative;width:min(520px,100%);padding:34px;border:1px solid rgba(255,255,255,.15);border-radius:34px;background:linear-gradient(145deg,rgba(255,255,255,.075),rgba(255,255,255,.02));box-shadow:0 34px 90px rgba(0,0,0,.62);overflow:hidden}' +

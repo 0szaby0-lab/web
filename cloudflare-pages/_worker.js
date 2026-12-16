@@ -67,6 +67,8 @@ const ASSET_PATH =
 // Visszaadja a blokkolás okát (eszköz neve), vagy null-t, ha átmehet.
 function blockedToolReason(request, url) {
   if (url.pathname === '/healthz') return null;
+  // HilltopAds oldaligazolás: az ellenőrző botnak el kell érnie.
+  if (url.pathname === '/cb6a2e1e71ed5bcad5d2.txt') return null;
   const ua = request.headers.get('user-agent') || '';
   if (!ua.trim()) return 'üres User-Agent';
   for (const [pattern, label] of BLOCKED_TOOLS) {

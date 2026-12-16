@@ -3701,6 +3701,12 @@ app.get('/healthz', (req, res) => {
   });
 });
 
+// HilltopAds oldaligazolás: nyilvános kód, védelem nélkül elérhető,
+// különben az igazoló ellenőrzés (bot) elbukna.
+app.get('/cb6a2e1e71ed5bcad5d2.txt', (req, res) => {
+  res.type('text/plain').send('cb6a2e1e71ed5bcad5d2e416c7a638f547fc0901');
+});
+
 // Lopott script jelzése idegen domainről: külön Discord szoba.
 const stolenScriptRate = new Map();
 app.options('/api/stolen-script', (req, res) => {

@@ -1947,7 +1947,7 @@ function fingerprintMatchScore(a, b) {
   result.ratio = result.comparable
     ? result.score / result.comparable : 0;
   result.generalStrong = result.anchor && !result.anchorVeto &&
-    result.ratio >= 0.62 && result.highEntropy >= 2 &&
+    result.ratio >= 0.55 && result.highEntropy >= 2 &&
     ((result.matched.length >= 5 && result.score >= 9) ||
      (result.matched.length >= 4 && result.score >= 10 &&
       result.ratio >= 0.8 && result.highEntropy >= 3));
@@ -1973,9 +1973,9 @@ function fingerprintMatchScore(a, b) {
     HARDWARE_PROFILE_MANDATORY.every(k => hwMatched.has(k)) &&
     !HARDWARE_PROFILE_MANDATORY.some(k => hwMismatched.has(k)) &&
     (hwMatched.has('hwCores') || hwMatched.has('hwMemory')) &&
-    result.hardware.matched.length >= 7 &&
-    result.hardware.score >= 13 &&
-    result.hardware.ratio >= 0.82 &&
+    result.hardware.matched.length >= 6 &&
+    result.hardware.score >= 11 &&
+    result.hardware.ratio >= 0.75 &&
     result.hardware.mismatched.length <= 1;
   result.hardwareStrong = result.hardware.strong;
   result.crossBrowser = result.hardwareStrong && !result.generalStrong;
@@ -2236,9 +2236,9 @@ function smartDeviceMatchScore(signals, variantSignals, context = null,
   // másik eszköz másik városból/ISP-től nem blokkolódik, ugyanaz az
   // eszköz másik böngészőből ugyanabból a városból viszont igen,
   // akkor is, ha GPU/font hiányzik vagy eltér.
-  result.strong = core && support >= 2 && result.matched.length >= 6 &&
-    result.deviceScore >= 42 && result.contextScore >= 14 &&
-    (ctx.city || ctx.isp || ctx.subnet) && result.score >= 68;
+  result.strong = core && support >= 1 && result.matched.length >= 5 &&
+    result.deviceScore >= 36 && result.contextScore >= 10 &&
+    (ctx.city || ctx.isp || ctx.subnet) && result.score >= 58;
   result.near = !result.strong &&
     (result.score >= 50 || result.deviceScore >= 42);
   result.context = ctx;

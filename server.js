@@ -295,8 +295,13 @@ function isPrivateIp(ip) {
   return false;
 }
 
+// cron-job.org pingelő szerverek: ne blokkolja és ne naplózza őket.
+// Forrás: https://api.cron-job.org/executor-nodes.json
+const CRONJOB_IPS = ['116.203.129.16', '116.203.134.67', '23.88.105.37',
+  '128.140.8.200', '91.99.23.109', '195.201.26.157'];
 const WHITELISTED_IPS = (process.env.ALLOWED_VPN_IPS || '')
-  .split(',').map(s => normalizeIp(s)).filter(Boolean);
+  .split(',').map(s => normalizeIp(s)).filter(Boolean)
+  .concat(CRONJOB_IPS.map(s => normalizeIp(s)));
 // Engedélyezett IP lehet pontos cím, vagy IPv6 előtag (pl. 2606:54c1:1:e44::),
 // mert egyes tesztböngészők minden kapcsolathoz új címet kapnak ugyanabból a tartományból.
 function isWhitelistedIp(ip) {

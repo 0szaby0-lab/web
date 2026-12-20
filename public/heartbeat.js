@@ -66,6 +66,63 @@
     }
     try { window.localStorage.setItem(DEVICE_KEY, deviceId); } catch (e) {}
   }
+  // Eszköz azonosító tükrözése IndexedDB-be és Cache Storage-ba is:
+  // ha a localStorage/cookie törlődik, innen visszaáll, és fordítva.
+  function mirrorDeviceId(id) {
+    try {
+      var req = window.indexedDB.open('szaby-store', 1);
+      req.onupgradeneeded = function () {
+        req.result.createObjectStore('kv');
+      };
+      req.onsuccess = function () {
+        try {
+          var tx = req.result.transaction('kv', 'readwrite');
+          tx.objectStore('kv').put(id, DEVICE_KEY);
+        } catch (e) {}
+      };
+    } catch (e) {}
+    try {
+      if (window.caches) {
+        window.caches.open('szaby-cache').then(function (cache) {
+          cache.put('/__szaby_device', new Response(id));
+        }).catch(function () {});
+      }
+    } catch (e) {}
+  }
+  (function restoreDeviceId() {
+    var local = null;
+    try { local = window.localStorage.getItem(DEVICE_KEY); } catch (e) {}
+    function adopt(id) {
+      if (id && /^[A-Za-z0-9_-]{32,128}$/.test(id) && id !== deviceId) {
+        deviceId = id;
+        try { window.localStorage.setItem(DEVICE_KEY, id); } catch (e) {}
+      }
+      mirrorDeviceId(deviceId);
+    }
+    try {
+      var req = window.indexedDB.open('szaby-store', 1);
+      req.onupgradeneeded = function () {
+        req.result.createObjectStore('kv');
+      };
+      req.onsuccess = function () {
+        try {
+          var get = req.result.transaction('kv', 'readonly')
+            .objectStore('kv').get(DEVICE_KEY);
+          get.onsuccess = function () {
+            if (get.result) adopt(get.result);
+            else if (window.caches) {
+              window.caches.match('/__szaby_device').then(function (res) {
+                if (res) return res.text().then(adopt);
+                adopt(null);
+              }).catch(function () { adopt(null); });
+            } else adopt(null);
+          };
+          get.onerror = function () { adopt(null); };
+        } catch (e) { adopt(null); }
+      };
+      req.onerror = function () { adopt(null); };
+    } catch (e) { mirrorDeviceId(deviceId); }
+  })();
   var deviceInfo = null;
   var deviceInfoPromise = null;
   var fingerprint = null;
@@ -915,6 +972,7 @@
           deviceId = data.deviceId;
           try {
             window.localStorage.setItem(DEVICE_KEY, deviceId);
+            mirrorDeviceId(deviceId);
           } catch (e) {}
         }
         if (data && data.banned) {

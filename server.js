@@ -3714,7 +3714,7 @@ app.use((req, res, next) => {
     "style-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://fonts.googleapis.com; " +
     "img-src 'self' data: blob: https:; media-src 'self' blob: https:; " +
     "font-src 'self' data: https://cdnjs.cloudflare.com https://fonts.gstatic.com; " +
-    "connect-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; form-action 'self'; " +
+    "connect-src 'self' https://challenges.cloudflare.com https://api.lanyard.rest; frame-src https://challenges.cloudflare.com; form-action 'self'; " +
     "worker-src 'self' blob:; object-src 'none'; base-uri 'self'; " +
     "frame-ancestors 'self'; report-uri /api/csp-report");
   // Client Hints kérése a következő kérésektől (márkák, platform,

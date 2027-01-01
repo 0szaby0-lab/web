@@ -47,7 +47,7 @@ function showBadComboWarning(reason, count, max, banned) {
     toast = document.createElement("div");
     toast.id = "szaby-bad-combo-warning";
     toast.setAttribute("role", "alert");
-    toast.style.cssText = "position:fixed;left:50%;top:18px;transform:translateX(-50%);z-index:99999;width:min(430px,calc(100vw - 24px));padding:18px 20px;border:1px solid " + (szabyNewYear ? "rgba(212,175,55,.75)" : "rgba(255,48,79,.65)") + ";border-radius:22px;background:" + (szabyNewYear ? "linear-gradient(145deg,rgba(212,175,55,.2),rgba(5,5,6,.97))" : "rgba(5,5,6,.96)") + ";color:#fff;box-shadow:0 24px 70px rgba(0,0,0,.65);font-family:Inter,system-ui,sans-serif;text-align:left";
+    toast.style.cssText = "position:fixed;left:50%;top:18px;transform:translateX(-50%);z-index:99999;width:min(430px,calc(100vw - 24px));padding:18px 20px;border:1px solid " + (szabyNewYear ? "rgba(212,175,55,.75)" : "rgba(255,48,79,.65)") + ";border-radius:22px;background:" + (szabyNewYear ? "linear-gradient(145deg,rgba(64,48,12,.98),rgba(5,5,6,.98))" : "rgba(5,5,6,.96)") + ";color:#fff;box-shadow:0 24px 70px rgba(0,0,0,.78),0 0 44px rgba(212,175,55,.16);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);font-family:Inter,system-ui,sans-serif;text-align:left";
     document.body.appendChild(toast);
   }
   var consequence = banned

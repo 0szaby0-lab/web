@@ -9,6 +9,7 @@ const net = require('net');
 const crypto = require('crypto');
 const JavaScriptObfuscator = require('javascript-obfuscator');
 const { SocksProxyAgent } = require('socks-proxy-agent');
+const QRCode = require('qrcode');
 const {
   generateRegistrationOptions, verifyRegistrationResponse,
   generateAuthenticationOptions, verifyAuthenticationResponse
@@ -5050,8 +5051,93 @@ function adminAuth(req, res) {
   return true;
 }
 
-app.post('/admin/api/login', express.json({ limit: '16kb' }), (req, res) => {
+
+// Admin 2FA (TOTP, hitelesítő alkalmazás) — Cloudflare Access
+// helyett, kártya nélkül (2027-01-01).
+let adminTotp = { secret: '', enabled: false };
+let adminTotpPending = '';
+function base32Encode(buf) {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  let bits = 0, value = 0, out = '';
+  for (const byte of buf) {
+    value = (value << 8) | byte; bits += 8;
+    while (bits >= 5) { out += alphabet[(value >>> (bits - 5)) & 31]; bits -= 5; }
+  }
+  if (bits > 0) out += alphabet[(value << (5 - bits)) & 31];
+  return out;
+}
+function base32Decode(str) {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  let bits = 0, value = 0; const out = [];
+  for (const ch of String(str).toUpperCase().replace(/[^A-Z2-7]/g, '')) {
+    value = (value << 5) | alphabet.indexOf(ch); bits += 5;
+    if (bits >= 8) { out.push((value >>> (bits - 8)) & 255); bits -= 8; }
+  }
+  return Buffer.from(out);
+}
+function totpCode(secret, timeMs) {
+  const counter = Math.floor(timeMs / 30000);
+  const msg = Buffer.alloc(8);
+  msg.writeBigUInt64BE(BigInt(counter));
+  const hash = crypto.createHmac('sha1', base32Decode(secret)).update(msg).digest();
+  const offset = hash[hash.length - 1] & 15;
+  const code = ((hash[offset] & 127) << 24) | (hash[offset + 1] << 16) |
+    (hash[offset + 2] << 8) | hash[offset + 3];
+  return String(code % 1000000).padStart(6, '0');
+}
+function totpValid(secret, given) {
+  const code = String(given || '').replace(/\D/g, '');
+  if (!secret || code.length !== 6) return false;
+  const now = Date.now();
+  return [-30000, 0, 30000].some(delta => {
+    const expected = totpCode(secret, now + delta);
+    return crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(code));
+  });
+}
+app.post('/admin/api/totp/setup', express.json({ limit: '16kb' }), async (req, res) => {
   if (!adminAuth(req, res)) return;
+  adminTotpPending = base32Encode(crypto.randomBytes(20));
+  const otpauth = 'otpauth://totp/SZABY%20Admin:szaby-admin?secret=' +
+    adminTotpPending + '&issuer=SZABY%20Admin&digits=6&period=30';
+  let qr = '';
+  try { qr = await QRCode.toDataURL(otpauth, { width: 260, margin: 2 }); } catch (e) {}
+  res.json({ secret: adminTotpPending, otpauth, qr, enabled: adminTotp.enabled });
+});
+app.post('/admin/api/totp/confirm', express.json({ limit: '16kb' }), (req, res) => {
+  if (!adminAuth(req, res)) return;
+  if (!adminTotpPending || !totpValid(adminTotpPending, req.body && req.body.code)) {
+    return res.status(401).json({ error: 'BAD_CODE' });
+  }
+  adminTotp = { secret: adminTotpPending, enabled: true };
+  adminTotpPending = '';
+  if (typeof savePersistentStateNow === 'function') savePersistentStateNow();
+  notifyAdminEvent('🔐 Admin 2FA bekapcsolva', req, [], 0x57f287).catch(() => {});
+  res.json({ ok: true, enabled: true });
+});
+app.post('/admin/api/totp/disable', express.json({ limit: '16kb' }), (req, res) => {
+  if (!adminAuth(req, res)) return;
+  if (!adminTotp.enabled || !totpValid(adminTotp.secret, req.body && req.body.code)) {
+    return res.status(401).json({ error: 'BAD_CODE' });
+  }
+  adminTotp = { secret: '', enabled: false };
+  if (typeof savePersistentStateNow === 'function') savePersistentStateNow();
+  notifyAdminEvent('🔐 Admin 2FA kikapcsolva', req, [], 0xff8c00).catch(() => {});
+  res.json({ ok: true, enabled: false });
+});
+app.post('/admin/api/totp/status', express.json({ limit: '16kb' }), (req, res) => {
+  if (!adminAuth(req, res)) return;
+  res.json({ enabled: adminTotp.enabled });
+});
+
+app.post('/admin/api/login', express.json({ limit: '16kb' }), (req, res) => {
+  const hadSession = hasValidAdminSession(req);
+  if (!adminAuth(req, res)) return;
+  if (!hadSession && adminTotp.enabled &&
+      !totpValid(adminTotp.secret, req.body && req.body.totp)) {
+    notifyAdminEvent('🔐 Admin 2FA kód hiányzik vagy hibás', req, [], 0xff8c00)
+      .catch(() => {});
+    return res.status(401).json({ error: 'TOTP_REQUIRED' });
+  }
   setAdminSessionCookie(req, res);
   res.json({ ok: true });
 });
@@ -6481,6 +6567,7 @@ function persistentSnapshot() {
     recentVisitors,
     learnedDeviceProfiles: [...learnedDeviceProfiles.entries()],
     adminPasskeys,
+    adminTotp,
     securityChain,
     learnedProfileSeq
   });
@@ -6531,6 +6618,7 @@ async function loadPersistentState() {
   learnedProfileSeq = Number(state.learnedProfileSeq || learnedDeviceProfiles.size || 0);
   if (Array.isArray(state.adminPasskeys)) adminPasskeys = state.adminPasskeys;
   if (Array.isArray(state.securityChain)) securityChain = state.securityChain.slice(-200);
+  if (state.adminTotp && typeof state.adminTotp === 'object') adminTotp = state.adminTotp;
   tursoLastSnapshotHash = crypto.createHash('sha256').update(json).digest('hex');
   console.log('💾 Turso mentés betöltve: tiltások és számlálók visszaállítva.');
 }

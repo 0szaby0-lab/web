@@ -237,6 +237,8 @@ html.has-admin-login #loginView{display:none!important}
       <form id="loginForm">
         <label for="loginPassword">Admin jelszó</label>
         <input id="loginPassword" type="password" autocomplete="current-password" placeholder="••••••••••••" required>
+        <label for="loginTotp" style="margin-top:12px">2FA kód (ha be van kapcsolva)</label>
+        <input id="loginTotp" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="123456" maxlength="6">
         <button class="login-button" type="submit">Belépés a panelbe</button>
         <button class="login-button" type="button" id="passkeyLoginBtn" style="margin-top:10px;background:#111;color:#f3d27a;border:1px solid rgba(212,175,55,.6)">🔐 Belépés ujjlenyomattal (passkey)</button>
         <div id="loginMsg" class="msg" role="status"></div>
@@ -259,7 +261,7 @@ html.has-admin-login #loginView{display:none!important}
     </aside>
     <header class="topbar">
       <div class="brand"><span class="brand-mark">S</span><span>SZABY<small>ADMIN PANEL</small></span></div>
-      <span class="live">● RENDSZER AKTÍV</span><button id="passkeyRegisterBtn" class="logout-btn" type="button">🔐 Passkey regisztrálása</button><button id="logoutBtn" class="logout-btn" type="button">Kilépés</button>
+      <span class="live">● RENDSZER AKTÍV</span><button id="passkeyRegisterBtn" class="logout-btn" type="button">🔐 Passkey regisztrálása</button><button id="totpSetupBtn" class="logout-btn" type="button">🛡️ 2FA beállítása</button><button id="logoutBtn" class="logout-btn" type="button">Kilépés</button>
     </header>
     <section class="admin-hero-v4" data-panel="overview">
       <div>
@@ -739,7 +741,7 @@ html.has-admin-login #loginView{display:none!important}
         const r = await fetch('/admin/api/login', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ password })
+          body: JSON.stringify({ password, totp: (document.getElementById('loginTotp') || {}).value || '' })
         });
         result = r.ok ? await loadStatus() : r.status;
       } catch (e) { result = 0; }
@@ -831,6 +833,61 @@ html.has-admin-login #loginView{display:none!important}
     }
     document.getElementById('passkeyLoginBtn').addEventListener('click', passkeyLogin);
     document.getElementById('passkeyRegisterBtn').addEventListener('click', passkeyRegister);
+    document.getElementById('totpSetupBtn').addEventListener('click', async () => {
+      try {
+        const statusRes = await fetch('/admin/api/totp/status', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}'
+        });
+        const status = statusRes.ok ? await statusRes.json() : {};
+        if (status.enabled) {
+          const code = prompt('A 2FA be van kapcsolva. Kikapcsoláshoz add meg a 6 jegyű kódot:');
+          if (!code) return;
+          const r = await fetch('/admin/api/totp/disable', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ code })
+          });
+          msg.textContent = r.ok ? '🛡️ 2FA kikapcsolva.' : '❌ Hibás kód, a 2FA marad bekapcsolva.';
+          return;
+        }
+        const r = await fetch('/admin/api/totp/setup', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}'
+        });
+        if (!r.ok) throw new Error('setup');
+        const data = await r.json();
+        let box = document.getElementById('totpSetupBox');
+        if (!box) {
+          box = document.createElement('div');
+          box.id = 'totpSetupBox';
+          box.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,.92);display:flex;align-items:center;justify-content:center;padding:20px';
+          document.body.appendChild(box);
+        }
+        box.innerHTML = '<div style="background:#111;border:1px solid rgba(212,175,55,.6);border-radius:20px;padding:24px;max-width:380px;width:100%;text-align:center;color:#fff">' +
+          '<h2 style="margin:0 0 8px">🛡️ 2FA beállítása</h2>' +
+          '<p style="color:#ccc">Olvasd be a QR kódot a hitelesítő alkalmazással (Google Authenticator stb.), majd add meg a 6 jegyű kódot.</p>' +
+          (data.qr ? '<img src="' + data.qr + '" alt="2FA QR" style="width:240px;height:240px;background:#fff;border-radius:12px">' : '') +
+          '<p style="word-break:break-all;color:#f3d27a;font-size:.85rem">' + data.secret + '</p>' +
+          '<input id="totpConfirmCode" inputmode="numeric" maxlength="6" placeholder="123456" style="width:100%;padding:14px;border-radius:12px;border:1px solid #444;background:#000;color:#fff;text-align:center;font-size:1.2rem">' +
+          '<button id="totpConfirmBtn" style="width:100%;margin-top:12px;padding:14px;border-radius:999px;border:0;background:#f3d27a;color:#000;font-weight:700">2FA bekapcsolása</button>' +
+          '<button id="totpCancelBtn" style="width:100%;margin-top:8px;padding:12px;border-radius:999px;border:1px solid #444;background:transparent;color:#fff">Mégse</button></div>';
+        box.style.display = 'flex';
+        document.getElementById('totpCancelBtn').addEventListener('click', () => { box.style.display = 'none'; });
+        document.getElementById('totpConfirmBtn').addEventListener('click', async () => {
+          const code = document.getElementById('totpConfirmCode').value;
+          const cr = await fetch('/admin/api/totp/confirm', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ code })
+          });
+          if (cr.ok) {
+            box.style.display = 'none';
+            msg.textContent = '✅ 2FA bekapcsolva. Legközelebb jelszó + 6 jegyű kód kell a belépéshez.';
+          } else {
+            alert('Hibás kód, próbáld újra.');
+          }
+        });
+      } catch (e) {
+        msg.textContent = '❌ 2FA beállítás nem sikerült.';
+      }
+    });
 
     loginForm.addEventListener('submit', async (e) => {
       e.preventDefault();

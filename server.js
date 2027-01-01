@@ -6338,6 +6338,17 @@ app.use((req, res, next) => {
 
 // Saját CDN (2027-01-01, 3. szakasz): Font Awesome + Three.js
 // a saját szerverről, npm csomagból, nem külső CDN-ről.
+// Vendor fájlok külön oldalon nem nyithatók meg: csak az oldal
+// betöltéseként (script/style/font) szolgálnak ki, közvetlen
+// megnyitásra 403 jár.
+app.use('/vendor', (req, res, next) => {
+  const dest = String(req.headers['sec-fetch-dest'] || '').toLowerCase();
+  const referer = String(req.headers.referer || '');
+  if (dest === 'document' || dest === 'iframe' || (!referer && !dest)) {
+    return res.status(403).send('403 Forbidden');
+  }
+  next();
+});
 app.use('/vendor/three', express.static(
   path.join(__dirname, 'node_modules', 'three', 'build'),
   { etag: true, maxAge: '30d', dotfiles: 'deny' }));

@@ -177,6 +177,13 @@ body{background:
   .admin-sidebar{border-radius:44px;background:linear-gradient(180deg,rgba(243,210,122,.14),rgba(10,10,14,.85) 45%)}
   .admin-sidebar nav a{border-radius:999px}
 }
+
+/* ===== Javítás a telefonos képernyőképek alapján ===== */
+[hidden]{display:none!important}
+.quick-nav{top:auto;bottom:12px}
+.wrap{padding-bottom:120px}
+.topbar{position:static}
+@media(min-width:1080px){.wrap{padding-bottom:60px}.topbar{position:sticky;top:12px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}
 </style>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">

@@ -23,6 +23,9 @@ document.addEventListener("keydown", _0x2da47e => {
   }
 });
 const initSpace = () => {
+  // Ha a Three.js CDN nem töltődik be, a csillagtér kimarad, de az
+  // oldal többi része (Discord állapot, zene, belépés) működik.
+  if (typeof THREE === "undefined") return;
   const _0x1efd5d = document.getElementById("starfield-canvas");
   const _0x1ba050 = new THREE.Scene();
   _0x1ba050.fog = new THREE.FogExp2(328965, 0.002);

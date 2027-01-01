@@ -33,8 +33,35 @@
   </style>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="shortcut icon" href="/favicon.svg">
+
+    <!-- ===== SZABY ÚJÉVI TÉMA (2027) — egy blokkban eltávolítható =====
+         Csak kinézet az oldal minden részén: fekete alap + arany,
+         hóesés/tűzijáték. Működést, védelmet nem érint.
+         2027. január 4. után magától kikapcsol. -->
+    <style>
+        #szaby-newyear-canvas { position: fixed; inset: 0; z-index: 2; pointer-events: none; }
+        #szaby-newyear-banner {
+            position: fixed; top: 12px; left: 50%; transform: translateX(-50%);
+            z-index: 90; display: flex; align-items: center; justify-content: center;
+            gap: 12px; width: fit-content; max-width: calc(100vw - 24px);
+            padding: 8px 18px; border: 1px solid rgba(212,175,55,.55);
+            border-radius: 999px; pointer-events: none; white-space: nowrap;
+            background: linear-gradient(145deg, rgba(212,175,55,.18), rgba(0,0,0,.72));
+            color: #f3d27a; font-family: Inter, system-ui, sans-serif;
+            font-weight: 900; letter-spacing: .24em; font-size: .68rem;
+            text-transform: uppercase; box-shadow: 0 14px 40px rgba(0,0,0,.5);
+        }
+        #szaby-newyear-banner .ny-year { color: #fff; }
+        body.szaby-newyear ::selection { background: #d4af37; color: #171106; }
+        body.szaby-newyear h1, body.szaby-newyear h2 { text-shadow: 0 0 34px rgba(212,175,55,.22); }
+        body.szaby-newyear a:hover { color: #f3d27a; }
+        @media (max-width: 560px) { #szaby-newyear-banner { letter-spacing: .16em; font-size: .6rem; padding: 7px 13px; gap: 8px; } }
+    </style>
+    <!-- ===== /SZABY ÚJÉVI TÉMA ===== -->
 </head>
 <body>
+    <div id="szaby-newyear-banner" aria-label="Újévi köszöntő"><span aria-hidden="true">✦</span><span>Boldog Új Évet</span><span class="ny-year">2027</span><span aria-hidden="true">✦</span></div>
+
   <main class="card">
     <div class="brand"><span>SZABY</span><span>BIZTONSÁGI RENDSZER</span></div>
     <div class="icon">⚠</div>
@@ -43,5 +70,79 @@
     <p>Kapcsold ki a VPN-t, proxyt vagy Tor kapcsolatot, majd próbáld újra.</p>
   <div class="status-marquee">SZABY ✦ BIZTONSÁGI RENDSZER ✦ SAJÁT FREKVENCIA</div>
   </main>
+
+    <!-- ===== SZABY ÚJÉVI TÉMA script — lásd a head-ben lévő megjegyzést ===== -->
+    <script>
+      (function () {
+        // 2027. január 4. vége után a téma magától kikapcsol.
+        var NY_END = new Date('2027-01-05T00:00:00');
+        var banner = document.getElementById('szaby-newyear-banner');
+        if (new Date() >= NY_END) { if (banner) banner.remove(); return; }
+        document.body.classList.add('szaby-newyear');
+        if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+        var canvas = document.createElement('canvas');
+        canvas.id = 'szaby-newyear-canvas';
+        canvas.setAttribute('aria-hidden', 'true');
+        document.body.appendChild(canvas);
+        var ctx = canvas.getContext('2d');
+        var W = 0, H = 0, flakes = [], sparks = [], lastBurst = 0, raf = 0;
+        function resize() {
+          var dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+          W = window.innerWidth; H = window.innerHeight;
+          canvas.width = W * dpr; canvas.height = H * dpr;
+          canvas.style.width = W + 'px'; canvas.style.height = H + 'px';
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          var count = Math.min(90, Math.round(W / 14));
+          flakes = [];
+          for (var i = 0; i < count; i++) flakes.push({
+            x: Math.random() * W, y: Math.random() * H,
+            r: 0.8 + Math.random() * 2.1, s: 0.35 + Math.random() * 0.9,
+            drift: Math.random() * Math.PI * 2, gold: Math.random() < 0.3
+          });
+        }
+        function burst(now) {
+          var cx = W * (0.15 + Math.random() * 0.7), cy = H * (0.12 + Math.random() * 0.3);
+          var colors = ['#f3d27a', '#ffffff', '#ff8fa3', '#d4af37'];
+          for (var i = 0; i < 42; i++) {
+            var a = (Math.PI * 2 * i) / 42 + Math.random() * 0.15;
+            var v = 1.4 + Math.random() * 2.6;
+            sparks.push({ x: cx, y: cy, vx: Math.cos(a) * v, vy: Math.sin(a) * v,
+              life: 1, color: colors[i % colors.length] });
+          }
+          lastBurst = now;
+        }
+        function frame(now) {
+          raf = requestAnimationFrame(frame);
+          if (document.hidden) return;
+          ctx.clearRect(0, 0, W, H);
+          for (var i = 0; i < flakes.length; i++) {
+            var f = flakes[i];
+            f.y += f.s; f.drift += 0.008; f.x += Math.sin(f.drift) * 0.35;
+            if (f.y > H + 4) { f.y = -4; f.x = Math.random() * W; }
+            ctx.beginPath(); ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+            ctx.fillStyle = f.gold ? 'rgba(243,210,122,.85)' : 'rgba(255,255,255,.8)';
+            ctx.fill();
+          }
+          if (now - lastBurst > 3400) burst(now);
+          sparks = sparks.filter(function (p) { return p.life > 0.02; });
+          for (var j = 0; j < sparks.length; j++) {
+            var p = sparks[j];
+            p.x += p.vx; p.y += p.vy; p.vy += 0.035; p.vx *= 0.985; p.life *= 0.965;
+            ctx.globalAlpha = Math.max(p.life, 0);
+            ctx.beginPath(); ctx.arc(p.x, p.y, 1.7, 0, Math.PI * 2);
+            ctx.fillStyle = p.color; ctx.fill();
+          }
+          ctx.globalAlpha = 1;
+        }
+        resize();
+        window.addEventListener('resize', resize);
+        raf = requestAnimationFrame(frame);
+        setTimeout(function () {
+          cancelAnimationFrame(raf);
+          canvas.remove();
+        }, Math.max(0, NY_END - new Date()));
+      })();
+    </script>
+    <!-- ===== /SZABY ÚJÉVI TÉMA script ===== -->
 </body>
 </html>

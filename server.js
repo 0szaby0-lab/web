@@ -332,6 +332,18 @@ async function postWebhook(url, payload) {
     console.warn(`⚠️ Discord napló kihagyva (webhook nincs beállítva): ${label}`);
     return;
   }
+  // Kimenő zár: webhook csak Discord címre mehet ki.
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    if (host !== 'discord.com' && host !== 'discordapp.com' &&
+        !host.endsWith('.discord.com')) {
+      console.error(`Webhook blokkolva (nem Discord cím): ${label}`);
+      return;
+    }
+  } catch {
+    console.error(`Webhook blokkolva (érvénytelen cím): ${label}`);
+    return;
+  }
   try {
     const res = await axios.post(url, payload, { timeout: 8000 });
     console.log(`📨 Discord napló elküldve: ${label} (HTTP ${res.status})`);
@@ -4859,6 +4871,23 @@ async function processVisitor(ip, fullUrl, visitor, precheckedInfo = null, exist
   visitor.country = info.geo.country || null;
   visitor.city = info.geo.city || null;
   visitor.vpn = info.vpn;
+  // Gyanús ország naplózás (2027-01-01): minden ország bejöhet,
+  // blokkolás nincs; távoli ország + hosting/proxy jel naplót kap.
+  try {
+    const cc = String(info.geo.country_code || '').toUpperCase();
+    const near = ['RO', 'HU', 'MD', 'UA', 'RS', 'BG', 'SK', 'AT'];
+    const hosting = !!(info.geo.hosting || info.geo.proxy);
+    if (cc && !near.includes(cc) && (hosting || info.vpn) &&
+        securityLogAllowed('country:' + ip, 60 * 60 * 1000)) {
+      notifySecurityEvent('🌍 Gyanús ország jelzés (csak napló, nincs blokkolás)', null, [
+        `**IP:** ${ip}`,
+        `**Ország:** ${info.geo.country || cc} (${cc})`,
+        `**Város:** ${info.geo.city || 'ismeretlen'}`,
+        `**Jel:** ${info.vpn ? 'VPN' : ''}${hosting ? ' hosting/proxy' : ''}`,
+        `**Oldal:** ${String(fullUrl).slice(0, 200)}`
+      ]).catch(() => {});
+    }
+  } catch (e) { /* napló hiba nem állítja meg az oldalt */ }
   if (!info.vpn && info.geo && (info.geo.country || info.geo.city)) {
     // Környezeti jel tanulása az IP-hez tartozó eszközprofilhoz.
     learnDeviceProfile({ ip, geo: info.geo, userAgent });

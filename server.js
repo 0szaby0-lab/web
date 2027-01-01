@@ -41,6 +41,10 @@ const COUNTER_API_URL = process.env.COUNTER_API_URL;
 const TURNSTILE_SITE_KEY = process.env.K_TURNSTILE_SITE_KEY || '0x4AAAAAAGtWVe5JWSppC_Xl';
 const TURNSTILE_SECRET_KEY = process.env.L_TURNSTILE_SECRET_KEY || '';
 const STOLEN_SCRIPT_WEBHOOK = process.env.O_STOLEN_SCRIPT_WEBHOOK || '';
+// Új naplószobák (2027-01-01): admin események és biztonsági események.
+// Amíg a webhook nincs beállítva Renderen, a támadás/riasztás szobába megy.
+const ADMIN_WEBHOOK = process.env.P_ADMIN_WEBHOOK || REPORT_WEBHOOK || ALERT_WEBHOOK;
+const SECURITY_WEBHOOK = process.env.Q_SECURITY_WEBHOOK || REPORT_WEBHOOK || ALERT_WEBHOOK;
 // Titkos jelentési útvonal env-ből. A valódi érték csak Renderen van,
 // a kódban csak helyőrző szerepel. Példa érték: /api/<hosszú-véletlen-szöveg>
 const REPORT_ENDPOINT_SECRET = (() => {
@@ -3687,6 +3691,17 @@ app.use((req, res, next) => {
   res.setHeader('Origin-Agent-Cluster', '?1');
   res.setHeader('Content-Security-Policy',
     "frame-ancestors 'self'; base-uri 'self'; object-src 'none'");
+  // Teljes CSP egyelőre csak jelentési módban: a jelentések a
+  // biztonsági naplóba mennek, blokkolás nincs (semmi nem törhet el).
+  res.setHeader('Content-Security-Policy-Report-Only',
+    "default-src 'self' https: data: blob:; " +
+    "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://challenges.cloudflare.com https://cdnjs.cloudflare.com https://cdn.tailwindcss.com https://unpkg.com; " +
+    "style-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://fonts.googleapis.com; " +
+    "img-src 'self' data: blob: https:; media-src 'self' blob: https:; " +
+    "font-src 'self' data: https://cdnjs.cloudflare.com https://fonts.gstatic.com; " +
+    "connect-src 'self' https: wss:; frame-src https://challenges.cloudflare.com; " +
+    "worker-src 'self' blob:; object-src 'none'; base-uri 'self'; " +
+    "frame-ancestors 'self'; report-uri /api/csp-report");
   // Client Hints kérése a következő kérésektől (márkák, platform,
   // modell a naplóhoz; az ujjlenyomatba csak a stabil, inkognitóban
   // is azonos részek kerülnek).
@@ -3695,6 +3710,79 @@ app.use((req, res, next) => {
     'Sec-CH-UA-Platform-Version, Sec-CH-UA-Arch, Sec-CH-UA-Bitness');
   next();
 });
+
+// ==========================================
+// BIZTONSÁGI ESEMÉNY NAPLÓ + DOMAIN ELLENŐRZÉS + CSP JELENTÉS
+// (2027-01-01, második védelmi lista 4/5. pont)
+// ==========================================
+const securityLogThrottle = new Map(); // kulcs -> utolsó log ideje
+function securityLogAllowed(key, windowMs) {
+  const now = Date.now();
+  const last = securityLogThrottle.get(key) || 0;
+  if (now - last < windowMs) return false;
+  securityLogThrottle.set(key, now);
+  if (securityLogThrottle.size > 5000) securityLogThrottle.clear();
+  return true;
+}
+async function notifySecurityEvent(title, req, lines, color = 0xff8c00) {
+  const ip = req ? getClientIp(req) : '';
+  await postWebhook(SECURITY_WEBHOOK, {
+    username: 'SZABY Biztonság',
+    embeds: [{
+      title,
+      description: [
+        ip ? `**IP:** ${ip}` : '',
+        req ? `**Oldal:** ${String(req.originalUrl || req.url || '').slice(0, 200)}` : '',
+        ...(lines || []),
+        req ? `**Böngésző:** ${String(req.headers['user-agent'] || 'ismeretlen').slice(0, 180)}` : '',
+        `**Idő:** ${new Date().toLocaleString('hu-HU', { timeZone: 'Europe/Bucharest' })}`
+      ].filter(Boolean).join('\n'),
+      color
+    }]
+  });
+}
+// Csak a saját domainek fogadhatók el. Hamis Host fejléc vagy közvetlen
+// IP-címre érkező kérés elutasítást és biztonsági naplót kap.
+const ALLOWED_HOSTS = new Set([
+  'szaby.pages.dev', 'szaby.podu.dev', 'szaby.eu.org',
+  'weboldalam-sz4by.onrender.com', 'localhost', '127.0.0.1', '::1',
+  ...String(process.env.EXTRA_ALLOWED_HOSTS || '').split(',')
+    .map(h => h.trim().toLowerCase()).filter(Boolean)
+]);
+function isAllowedHost(req) {
+  const host = String(getPublicHost(req) || '').trim().toLowerCase()
+    .replace(/:\d{1,5}$/, '');
+  if (!host) return false;
+  if (ALLOWED_HOSTS.has(host)) return true;
+  if (host.endsWith('.szaby.pages.dev')) return true; // Pages előnézetek
+  return false;
+}
+app.use((req, res, next) => {
+  if (isAllowedHost(req)) return next();
+  const host = String(getPublicHost(req) || 'üres').slice(0, 120);
+  const ip = getClientIp(req);
+  if (securityLogAllowed(`host:${ip}:${host}`, 10 * 60 * 1000)) {
+    notifySecurityEvent('🛡️ Hamis domain próbálkozás', req,
+      [`**Hamis domain:** ${host}`], 0xff304f).catch(() => {});
+  }
+  return res.status(403).json({ error: 'ACCESS_DENIED' });
+});
+// CSP jelentések: kódbeillesztési / módosítási kísérlet jelzése.
+// A politika egyelőre csak jelent (report-only), semmit nem blokkol,
+// így normális látogatónál nem törhet el semmi.
+app.post('/api/csp-report',
+  express.json({ limit: '16kb', type: ['application/json', 'application/csp-report'] }),
+  (req, res) => {
+    res.status(204).end();
+    const report = (req.body && (req.body['csp-report'] || req.body)) || {};
+    const directive = String(report['violated-directive'] || report.effectiveDirective || 'ismeretlen').slice(0, 120);
+    const blocked = String(report['blocked-uri'] || report.blockedURL || 'ismeretlen').slice(0, 200);
+    const ip = getClientIp(req);
+    if (securityLogAllowed(`csp:${ip}:${directive}:${blocked}`, 10 * 60 * 1000)) {
+      notifySecurityEvent('🛡️ CSP jelentés (kódbeillesztés gyanú)', req,
+        [`**Szabály:** ${directive}`, `**Blokkolt cím:** ${blocked}`]).catch(() => {});
+    }
+  });
 
 // Állapot végpont uptimernek (az anti-scraper előtt, hogy a monitor elérje)
 app.get('/healthz', (req, res) => {
@@ -4778,6 +4866,22 @@ async function processVisitor(ip, fullUrl, visitor, precheckedInfo = null, exist
 // ADMIN FELÜLET
 // ==========================================
 const adminAttempts = new Map(); // ip -> { fails, lockedUntil }
+const adminSuccessLogAt = new Map(); // ip -> utolsó sikeres belépés log ideje
+async function notifyAdminEvent(title, req, lines, color = 0x5865f2) {
+  await postWebhook(ADMIN_WEBHOOK, {
+    username: 'SZABY Admin Napló',
+    embeds: [{
+      title,
+      description: [
+        `**IP:** ${getClientIp(req)}`,
+        ...(lines || []),
+        `**Böngésző:** ${String(req.headers['user-agent'] || 'ismeretlen').slice(0, 180)}`,
+        `**Idő:** ${new Date().toLocaleString('hu-HU', { timeZone: 'Europe/Bucharest' })}`
+      ].filter(Boolean).join('\n'),
+      color
+    }]
+  });
+}
 const ADMIN_MAX_FAILS = 10;
 const ADMIN_LOCK_MS = 15 * 60 * 1000;
 
@@ -4798,15 +4902,30 @@ function adminAuth(req, res) {
   const realHash = crypto.createHash('sha256').update(ADMIN_PASSWORD).digest();
   if (!given || !crypto.timingSafeEqual(givenHash, realHash)) {
     state.fails++;
+    const failsNow = state.fails;
+    let locked = false;
     if (state.fails >= ADMIN_MAX_FAILS) {
       state.lockedUntil = Date.now() + ADMIN_LOCK_MS;
       state.fails = 0;
+      locked = true;
     }
     adminAttempts.set(ip, state);
+    notifyAdminEvent(
+      locked ? '🔐 Admin zár: túl sok rossz jelszó' : '🔐 Rossz admin jelszó próbálkozás',
+      req,
+      [`**Próbálkozás:** ${failsNow}/${ADMIN_MAX_FAILS}`,
+       locked ? '**Zár:** 15 perc' : ''],
+      locked ? 0xff304f : 0xff8c00).catch(() => {});
     res.status(401).send('Hibás jelszó');
     return false;
   }
   adminAttempts.delete(ip);
+  // Sikeres belépés logja IP-nként legfeljebb 30 percenként, hogy az
+  // admin felület automatikus frissítése ne spammelje a szobát.
+  if (Date.now() - (adminSuccessLogAt.get(ip) || 0) > 30 * 60 * 1000) {
+    adminSuccessLogAt.set(ip, Date.now());
+    notifyAdminEvent('🔐 Sikeres admin belépés', req, [], 0x57f287).catch(() => {});
+  }
   return true;
 }
 

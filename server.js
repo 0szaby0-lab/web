@@ -3693,17 +3693,15 @@ app.use((req, res, next) => {
   res.setHeader('X-Download-Options', 'noopen');
   res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
   res.setHeader('Origin-Agent-Cluster', '?1');
+  // Éles CSP (2027-01-01, 3. szakasz): külső script és külső
+  // adatküldés blokkolva, minden próbálkozás jelentést kap.
   res.setHeader('Content-Security-Policy',
-    "frame-ancestors 'self'; base-uri 'self'; object-src 'none'");
-  // Teljes CSP egyelőre csak jelentési módban: a jelentések a
-  // biztonsági naplóba mennek, blokkolás nincs (semmi nem törhet el).
-  res.setHeader('Content-Security-Policy-Report-Only',
     "default-src 'self' https: data: blob:; " +
     "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://challenges.cloudflare.com https://cdnjs.cloudflare.com https://cdn.tailwindcss.com https://unpkg.com; " +
     "style-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://fonts.googleapis.com; " +
     "img-src 'self' data: blob: https:; media-src 'self' blob: https:; " +
     "font-src 'self' data: https://cdnjs.cloudflare.com https://fonts.gstatic.com; " +
-    "connect-src 'self' https: wss:; frame-src https://challenges.cloudflare.com; " +
+    "connect-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; form-action 'self'; " +
     "worker-src 'self' blob:; object-src 'none'; base-uri 'self'; " +
     "frame-ancestors 'self'; report-uri /api/csp-report");
   // Client Hints kérése a következő kérésektől (márkák, platform,
@@ -3728,8 +3726,19 @@ function securityLogAllowed(key, windowMs) {
   if (securityLogThrottle.size > 5000) securityLogThrottle.clear();
   return true;
 }
+let securityChain = []; // { t, title, hash } láncolt ellenőrző kóddal
+function appendSecurityChain(title) {
+  const prev = securityChain.length ? securityChain[securityChain.length - 1].hash : 'SZABY-START';
+  const t = new Date().toISOString();
+  const hash = crypto.createHash('sha256').update(prev + '|' + t + '|' + title).digest('hex');
+  securityChain.push({ t, title: String(title).slice(0, 120), hash });
+  if (securityChain.length > 200) securityChain = securityChain.slice(-200);
+  if (typeof savePersistentStateNow === 'function') savePersistentStateNow();
+  return hash;
+}
 async function notifySecurityEvent(title, req, lines, color = 0xff8c00) {
   const ip = req ? getClientIp(req) : '';
+  const chainHash = appendSecurityChain(title);
   await postWebhook(SECURITY_WEBHOOK, {
     username: 'SZABY Biztonság',
     embeds: [{
@@ -3739,7 +3748,8 @@ async function notifySecurityEvent(title, req, lines, color = 0xff8c00) {
         req ? `**Oldal:** ${String(req.originalUrl || req.url || '').slice(0, 200)}` : '',
         ...(lines || []),
         req ? `**Böngésző:** ${String(req.headers['user-agent'] || 'ismeretlen').slice(0, 180)}` : '',
-        `**Idő:** ${new Date().toLocaleString('hu-HU', { timeZone: 'Europe/Bucharest' })}`
+        `**Idő:** ${new Date().toLocaleString('hu-HU', { timeZone: 'Europe/Bucharest' })}`,
+        `**Lánckód:** ${chainHash.slice(0, 16)}…`
       ].filter(Boolean).join('\n'),
       color
     }]
@@ -3774,6 +3784,28 @@ app.use((req, res, next) => {
 // CSP jelentések: kódbeillesztési / módosítási kísérlet jelzése.
 // A politika egyelőre csak jelent (report-only), semmit nem blokkol,
 // így normális látogatónál nem törhet el semmi.
+// Canary: rejtett csali cím, rendes látogató sosem nyitja meg.
+app.get('/api/canary/szaby-trap-7f3a', (req, res) => {
+  res.status(404).json({ error: 'NOT_FOUND' });
+  const ip = getClientIp(req);
+  if (securityLogAllowed('canary:' + ip, 10 * 60 * 1000)) {
+    notifySecurityEvent('🐤 Canary token használva (másolás/scraping gyanú)', req,
+      ['A rejtett csali címet megnyitották.']).catch(() => {});
+  }
+});
+// Bővítmény-észlelés jelentése: csak napló, pont/tiltás nincs
+// (jelszókezelő/reklámblokkoló téves riasztása miatt).
+app.post('/api/extension-event',
+  express.json({ limit: '4kb' }),
+  (req, res) => {
+    res.status(204).end();
+    const kind = String((req.body && req.body.kind) || 'ismeretlen').slice(0, 80);
+    const ip = getClientIp(req);
+    if (securityLogAllowed('ext:' + ip + ':' + kind, 60 * 60 * 1000)) {
+      notifySecurityEvent('🧩 Letöltő bővítmény nyoma észlelve', req,
+        [`**Jel:** ${kind}`]).catch(() => {});
+    }
+  });
 app.post('/api/csp-report',
   express.json({ limit: '16kb', type: ['application/json', 'application/csp-report'] }),
   (req, res) => {
@@ -6227,7 +6259,7 @@ app.use((req, res, next) => {
   // Kivételek: HTML oldalak, healthz, admin, heartbeat végpont, favicon.
   if (req.path === '/' || req.path === '/healthz' ||
       req.path === '/admin' || req.path.startsWith('/admin/') ||
-      req.path === '/api/presence' || lowerPath === 'favicon.ico' || lowerPath === 'favicon.svg' ||
+      req.path === '/api/presence' || req.path.startsWith('/vendor/') || lowerPath === 'favicon.ico' || lowerPath === 'favicon.svg' ||
       lowerPath.endsWith('.html')) return next();
 
   if (isSensitivePath(cleanPath)) {
@@ -6274,6 +6306,15 @@ app.use((req, res, next) => {
   }
   next();
 });
+
+// Saját CDN (2027-01-01, 3. szakasz): Font Awesome + Three.js
+// a saját szerverről, npm csomagból, nem külső CDN-ről.
+app.use('/vendor/three', express.static(
+  path.join(__dirname, 'node_modules', 'three', 'build'),
+  { etag: true, maxAge: '30d', dotfiles: 'deny' }));
+app.use('/vendor/fontawesome', express.static(
+  path.join(__dirname, 'node_modules', '@fortawesome', 'fontawesome-free'),
+  { etag: true, maxAge: '30d', dotfiles: 'deny' }));
 
 app.use(express.static(path.join(__dirname, 'public'), {
   etag: true,
@@ -6400,6 +6441,7 @@ function persistentSnapshot() {
     recentVisitors,
     learnedDeviceProfiles: [...learnedDeviceProfiles.entries()],
     adminPasskeys,
+    securityChain,
     learnedProfileSeq
   });
 }
@@ -6448,6 +6490,7 @@ async function loadPersistentState() {
   for (const [id, profile] of state.learnedDeviceProfiles || []) learnedDeviceProfiles.set(id, profile);
   learnedProfileSeq = Number(state.learnedProfileSeq || learnedDeviceProfiles.size || 0);
   if (Array.isArray(state.adminPasskeys)) adminPasskeys = state.adminPasskeys;
+  if (Array.isArray(state.securityChain)) securityChain = state.securityChain.slice(-200);
   tursoLastSnapshotHash = crypto.createHash('sha256').update(json).digest('hex');
   console.log('💾 Turso mentés betöltve: tiltások és számlálók visszaállítva.');
 }

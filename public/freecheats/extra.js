@@ -252,3 +252,39 @@ function isDesktop() {
   document.addEventListener("visibilitychange", function () { if (!document.hidden) syncAlertCount(); });
   window.addEventListener("focus", syncAlertCount);
 })();
+
+// Console STOP figyelmeztetés + bővítmény-észlelés + canary (2027-01-01)
+(function () {
+  try {
+    console.log("%cSTOP!", "color:#ff304f;font-size:64px;font-weight:900");
+    console.log("%cNe illessz be ide semmit! Ha valaki azt mondta, hogy másolj be kódot, az csalás: a fiókodat és az adataidat lophatja el. A beillesztett kódot az oldal blokkolja és naplózza.", "color:#f3d27a;font-size:16px;font-weight:700");
+  } catch (e) {}
+  function scanExtensions() {
+    try {
+      var found = [];
+      document.querySelectorAll("[src],[href]").forEach(function (el) {
+        var v = el.getAttribute("src") || el.getAttribute("href") || "";
+        if (/^(chrome|moz|safari-web)-extension:\/\//i.test(v)) found.push("extension-resource");
+      });
+      var markers = ["singlefile", "savepage", "web-scraper", "downthemall", "save-page", "page-saver"];
+      var html = document.documentElement.innerHTML.slice(0, 200000).toLowerCase();
+      markers.forEach(function (m) { if (html.indexOf(m) !== -1) found.push(m); });
+      if (found.length) {
+        fetch("/api/extension-event", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ kind: found.slice(0, 3).join(",") })
+        }).catch(function () {});
+      }
+    } catch (e) {}
+  }
+  setTimeout(scanExtensions, 4000);
+  try {
+    var trap = document.createElement("a");
+    trap.href = "/api/canary/szaby-trap-7f3a";
+    trap.textContent = "szaby";
+    trap.setAttribute("aria-hidden", "true");
+    trap.tabIndex = -1;
+    trap.style.cssText = "position:absolute;left:-9999px;top:-9999px;width:1px;height:1px;overflow:hidden";
+    document.body.appendChild(trap);
+  } catch (e) {}
+})();

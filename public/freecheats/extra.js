@@ -39,12 +39,15 @@ document.addEventListener("contextmenu", _0x440092 => {
 function showBadComboWarning(reason, count, max, banned) {
   count = Math.max(1, Math.min(max, count || 1));
   var remaining = Math.max(0, max - count);
+  // Újévi téma: 2027. január 4-ig arany az értesítő, utána visszaáll pirosra.
+  var szabyNewYear = new Date() < new Date("2027-01-05T00:00:00");
+  var accent = szabyNewYear ? "#f3d27a" : "#ff304f";
   var toast = document.getElementById("szaby-bad-combo-warning");
   if (!toast) {
     toast = document.createElement("div");
     toast.id = "szaby-bad-combo-warning";
     toast.setAttribute("role", "alert");
-    toast.style.cssText = "position:fixed;left:50%;top:18px;transform:translateX(-50%);z-index:99999;width:min(430px,calc(100vw - 24px));padding:18px 20px;border:1px solid rgba(255,48,79,.65);border-radius:22px;background:rgba(5,5,6,.96);color:#fff;box-shadow:0 24px 70px rgba(0,0,0,.65);font-family:Inter,system-ui,sans-serif;text-align:left";
+    toast.style.cssText = "position:fixed;left:50%;top:18px;transform:translateX(-50%);z-index:99999;width:min(430px,calc(100vw - 24px));padding:18px 20px;border:1px solid " + (szabyNewYear ? "rgba(212,175,55,.75)" : "rgba(255,48,79,.65)") + ";border-radius:22px;background:" + (szabyNewYear ? "linear-gradient(145deg,rgba(212,175,55,.2),rgba(5,5,6,.97))" : "rgba(5,5,6,.96)") + ";color:#fff;box-shadow:0 24px 70px rgba(0,0,0,.65);font-family:Inter,system-ui,sans-serif;text-align:left";
     document.body.appendChild(toast);
   }
   var consequence = banned
@@ -53,12 +56,13 @@ function showBadComboWarning(reason, count, max, banned) {
   toast.innerHTML =
     '<div style="display:flex;justify-content:space-between;gap:16px;align-items:center">' +
       '<strong style="font-size:1.15rem">⚠ Ezt ne csináld!</strong>' +
-      '<strong style="color:#ff304f;font-size:1.3rem">' + count + '/' + max + '</strong>' +
+      '<strong style="color:' + accent + ';font-size:1.3rem">' + count + '/' + max + '</strong>' +
     '</div>' +
+    (szabyNewYear ? '<p style="margin:6px 0 0;color:#f3d27a;font-size:.68rem;font-weight:900;letter-spacing:.24em">✦ BOLDOG ÚJ ÉVET 2027 ✦</p>' : '') +
     '<p style="margin:9px 0 6px;color:#e5e7eb;line-height:1.5">' + reason + '</p>' +
     '<p style="margin:0;color:#b7bbc4;line-height:1.55">' + consequence + '</p>' +
     '<div style="height:7px;margin-top:14px;border-radius:999px;background:rgba(255,255,255,.14);overflow:hidden">' +
-      '<div style="height:100%;width:' + (count / max * 100) + '%;border-radius:999px;background:#ff304f"></div>' +
+      '<div style="height:100%;width:' + (count / max * 100) + '%;border-radius:999px;background:' + (szabyNewYear ? 'linear-gradient(90deg,#f3d27a,#b8860b)' : '#ff304f') + '"></div>' +
     '</div>';
   toast.style.display = "block";
   clearTimeout(window.__szabyBadComboTimer);

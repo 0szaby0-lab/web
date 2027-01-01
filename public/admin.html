@@ -238,6 +238,7 @@ html.has-admin-login #loginView{display:none!important}
         <label for="loginPassword">Admin jelszó</label>
         <input id="loginPassword" type="password" autocomplete="current-password" placeholder="••••••••••••" required>
         <button class="login-button" type="submit">Belépés a panelbe</button>
+        <button class="login-button" type="button" id="passkeyLoginBtn" style="margin-top:10px;background:#111;color:#f3d27a;border:1px solid rgba(212,175,55,.6)">🔐 Belépés ujjlenyomattal (passkey)</button>
         <div id="loginMsg" class="msg" role="status"></div>
       </form>
       <div class="login-meta"><span>● Védelem aktív</span><span>Csak admin</span></div>
@@ -258,7 +259,7 @@ html.has-admin-login #loginView{display:none!important}
     </aside>
     <header class="topbar">
       <div class="brand"><span class="brand-mark">S</span><span>SZABY<small>ADMIN PANEL</small></span></div>
-      <span class="live">● RENDSZER AKTÍV</span><button id="logoutBtn" class="logout-btn" type="button">Kilépés</button>
+      <span class="live">● RENDSZER AKTÍV</span><button id="passkeyRegisterBtn" class="logout-btn" type="button">🔐 Passkey regisztrálása</button><button id="logoutBtn" class="logout-btn" type="button">Kilépés</button>
     </header>
     <section class="admin-hero-v4" data-panel="overview">
       <div>
@@ -447,7 +448,7 @@ html.has-admin-login #loginView{display:none!important}
           const r = await fetch('/admin/api/unban', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ password: passwordInput.value, ip: row.ip, type })
+            body: JSON.stringify({ ip: row.ip, type })
           });
           msg.textContent = r.ok ? '✅ Feloldva: ' + row.ip : await r.text();
           if (r.ok) loadStatus();
@@ -482,7 +483,7 @@ html.has-admin-login #loginView{display:none!important}
           const r = await fetch('/admin/api/unban', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ password: passwordInput.value, type: 'device', deviceKey: row.key })
+            body: JSON.stringify({ type: 'device', deviceKey: row.key })
           });
           msg.textContent = r.ok ? '✅ Eszköz feloldva.' : await r.text();
           if (r.ok) loadStatus();
@@ -553,7 +554,7 @@ html.has-admin-login #loginView{display:none!important}
           const r = await fetch('/admin/api/unban', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ password: passwordInput.value, type: 'badcombo', ip: row.ip })
+            body: JSON.stringify({ type: 'badcombo', ip: row.ip })
           });
           msg.textContent = r.ok ? '✅ Riasztás számláló nullázva.' : await r.text();
           if (r.ok) loadStatus();
@@ -570,7 +571,7 @@ html.has-admin-login #loginView{display:none!important}
       const r = await fetch('/admin/api/status', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password: passwordInput.value })
+        body: JSON.stringify({})
       });
       if (!r.ok) { msg.textContent = await r.text(); return r.status; }
       const data = await r.json();
@@ -710,39 +711,139 @@ html.has-admin-login #loginView{display:none!important}
     const loginPassword = document.getElementById('loginPassword');
     const loginMsg = document.getElementById('loginMsg');
 
+    function b64urlToBuffer(value) {
+      const pad = '='.repeat((4 - value.length % 4) % 4);
+      const base64 = (value + pad).replace(/-/g, '+').replace(/_/g, '/');
+      const raw = atob(base64);
+      const bytes = new Uint8Array(raw.length);
+      for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+      return bytes.buffer;
+    }
+    function bufferToB64url(buffer) {
+      const bytes = new Uint8Array(buffer);
+      let raw = '';
+      bytes.forEach(b => { raw += String.fromCharCode(b); });
+      return btoa(raw).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    }
+    function showApp() {
+      loginView.hidden = true;
+      appView.hidden = false;
+      setupAutoRefresh();
+      loginMsg.textContent = '';
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
     async function tryLogin(password, silent) {
-      passwordInput.value = password;
       if (!silent) loginMsg.textContent = 'Bejelentkezés...';
-      let result = await loadStatus();
-      if (result !== true && result !== 401 && result !== 403) {
-        await new Promise(resolve => setTimeout(resolve, 2500));
-        result = await loadStatus();
-      }
+      let result;
+      try {
+        const r = await fetch('/admin/api/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ password })
+        });
+        result = r.ok ? await loadStatus() : r.status;
+      } catch (e) { result = 0; }
       const ok = result === true;
       if (ok) {
-        localStorage.setItem('szaby_admin_password', password);
-        loginView.hidden = true;
-        appView.hidden = false;
-        setupAutoRefresh();
-        loginMsg.textContent = '';
-        window.scrollTo({ top: 0, behavior: 'smooth' });
+        try { localStorage.removeItem('szaby_admin_password'); } catch (e) {}
+        passwordInput.value = '';
+        showApp();
       } else {
         passwordInput.value = '';
-        if (result === 401 || result === 403) localStorage.removeItem('szaby_admin_password');
-        document.documentElement.classList.remove('has-admin-login'); loginView.hidden = false;
+        document.documentElement.classList.remove('has-admin-login');
+        loginView.hidden = false;
         appView.hidden = true;
-        if (!silent) loginMsg.textContent = msg.textContent || 'Hibás jelszó vagy a szerver nem érhető el.';
+        if (!silent) loginMsg.textContent = 'Hibás jelszó vagy a szerver nem érhető el.';
       }
       return ok;
     }
+    async function passkeyLogin() {
+      loginMsg.textContent = 'Ujjlenyomat kérése...';
+      try {
+        const optRes = await fetch('/admin/api/passkey/auth-options', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}'
+        });
+        if (!optRes.ok) {
+          loginMsg.textContent = 'Még nincs regisztrált passkey ezen a domainen. Lépj be jelszóval, majd regisztráld a panelben.';
+          return;
+        }
+        const options = await optRes.json();
+        options.challenge = b64urlToBuffer(options.challenge);
+        (options.allowCredentials || []).forEach(c => { c.id = b64urlToBuffer(c.id); });
+        const credential = await navigator.credentials.get({ publicKey: options });
+        const verifyRes = await fetch('/admin/api/passkey/auth-verify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            id: credential.id,
+            rawId: bufferToB64url(credential.rawId),
+            type: credential.type,
+            response: {
+              clientDataJSON: bufferToB64url(credential.response.clientDataJSON),
+              authenticatorData: bufferToB64url(credential.response.authenticatorData),
+              signature: bufferToB64url(credential.response.signature),
+              userHandle: credential.response.userHandle
+                ? bufferToB64url(credential.response.userHandle) : null
+            },
+            clientExtensionResults: credential.getClientExtensionResults()
+          })
+        });
+        if (!verifyRes.ok) throw new Error('verify');
+        if (await loadStatus() === true) showApp();
+      } catch (e) {
+        loginMsg.textContent = 'Passkey belépés nem sikerült. Próbáld jelszóval.';
+      }
+    }
+    async function passkeyRegister() {
+      msg.textContent = 'Passkey regisztráció: kövesd a telefon kérését...';
+      try {
+        const optRes = await fetch('/admin/api/passkey/register-options', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}'
+        });
+        if (!optRes.ok) throw new Error('options');
+        const options = await optRes.json();
+        options.challenge = b64urlToBuffer(options.challenge);
+        options.user.id = b64urlToBuffer(options.user.id);
+        (options.excludeCredentials || []).forEach(c => { c.id = b64urlToBuffer(c.id); });
+        const credential = await navigator.credentials.create({ publicKey: options });
+        const verifyRes = await fetch('/admin/api/passkey/register-verify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            id: credential.id,
+            rawId: bufferToB64url(credential.rawId),
+            type: credential.type,
+            response: {
+              clientDataJSON: bufferToB64url(credential.response.clientDataJSON),
+              attestationObject: bufferToB64url(credential.response.attestationObject),
+              transports: credential.response.getTransports
+                ? credential.response.getTransports() : []
+            },
+            clientExtensionResults: credential.getClientExtensionResults()
+          })
+        });
+        msg.textContent = verifyRes.ok
+          ? '✅ Passkey regisztrálva. Legközelebb ujjlenyomattal is beléphetsz.'
+          : '❌ Passkey regisztráció nem sikerült.';
+      } catch (e) {
+        msg.textContent = '❌ Passkey regisztráció megszakadt vagy nem sikerült.';
+      }
+    }
+    document.getElementById('passkeyLoginBtn').addEventListener('click', passkeyLogin);
+    document.getElementById('passkeyRegisterBtn').addEventListener('click', passkeyRegister);
 
     loginForm.addEventListener('submit', async (e) => {
       e.preventDefault();
       await tryLogin(loginPassword.value, false);
     });
 
-    document.getElementById('logoutBtn').addEventListener('click', () => {
-      localStorage.removeItem('szaby_admin_password');
+    document.getElementById('logoutBtn').addEventListener('click', async () => {
+      try {
+        await fetch('/admin/api/logout', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}'
+        });
+      } catch (e) {}
+      try { localStorage.removeItem('szaby_admin_password'); } catch (e) {}
       passwordInput.value = '';
       loginPassword.value = '';
       appView.hidden = true;
@@ -750,8 +851,14 @@ html.has-admin-login #loginView{display:none!important}
       window.scrollTo({ top: 0, behavior: 'smooth' });
     });
 
-    const savedPassword = localStorage.getItem('szaby_admin_password');
-    if (savedPassword) tryLogin(savedPassword, true);
+    const savedPassword = (() => {
+      try { return localStorage.getItem('szaby_admin_password'); } catch (e) { return null; }
+    })();
+    if (savedPassword) {
+      tryLogin(savedPassword, true);
+    } else {
+      loadStatus().then(result => { if (result === true) showApp(); }).catch(() => {});
+    }
   </script>
 
     <!-- ===== SZABY ÚJÉVI TÉMA script — lásd a head-ben lévő megjegyzést ===== -->

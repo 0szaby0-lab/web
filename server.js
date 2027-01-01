@@ -9,6 +9,10 @@ const net = require('net');
 const crypto = require('crypto');
 const JavaScriptObfuscator = require('javascript-obfuscator');
 const { SocksProxyAgent } = require('socks-proxy-agent');
+const {
+  generateRegistrationOptions, verifyRegistrationResponse,
+  generateAuthenticationOptions, verifyAuthenticationResponse
+} = require('@simplewebauthn/server');
 
 const app = express();
 const VERSION = '2.0.0';
@@ -4885,11 +4889,67 @@ async function notifyAdminEvent(title, req, lines, color = 0x5865f2) {
 const ADMIN_MAX_FAILS = 10;
 const ADMIN_LOCK_MS = 15 * 60 * 1000;
 
+// Admin munkamenet: aláírt, HttpOnly süti (12 óra), a jelszó nem utazik
+// minden kérésben és nem tárolódik a böngésző localStorage-ában.
+const ADMIN_SESSION_COOKIE = 'szaby_admin_session';
+const ADMIN_SESSION_MS = 12 * 60 * 60 * 1000;
+function adminSessionKey() {
+  return crypto.createHash('sha256')
+    .update('szaby-admin-session:' + String(ADMIN_PASSWORD || '')).digest();
+}
+function createAdminSession() {
+  const payload = Buffer.from(JSON.stringify({
+    exp: Date.now() + ADMIN_SESSION_MS,
+    nonce: crypto.randomBytes(16).toString('hex')
+  })).toString('base64url');
+  const sig = crypto.createHmac('sha256', adminSessionKey())
+    .update(payload).digest('base64url');
+  return payload + '.' + sig;
+}
+function hasValidAdminSession(req) {
+  if (!ADMIN_PASSWORD) return false;
+  const cookieHeader = String(req.headers.cookie || '');
+  const match = cookieHeader.split(';').map(part => part.trim())
+    .find(part => part.startsWith(ADMIN_SESSION_COOKIE + '='));
+  if (!match) return false;
+  const token = decodeURIComponent(match.slice(ADMIN_SESSION_COOKIE.length + 1));
+  const [payload, sig] = token.split('.');
+  if (!payload || !sig) return false;
+  const expected = crypto.createHmac('sha256', adminSessionKey())
+    .update(payload).digest('base64url');
+  const a = Buffer.from(sig); const b = Buffer.from(expected);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return false;
+  try {
+    const data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+    return Number(data.exp) > Date.now();
+  } catch { return false; }
+}
+function setAdminSessionCookie(req, res) {
+  const secure = getPublicProtocol(req) === 'https' ? '; Secure' : '';
+  res.setHeader('Set-Cookie',
+    `${ADMIN_SESSION_COOKIE}=${createAdminSession()}; HttpOnly${secure}; ` +
+    `SameSite=Strict; Path=/admin; Max-Age=${Math.floor(ADMIN_SESSION_MS / 1000)}`);
+}
+function clearAdminSessionCookie(res) {
+  res.setHeader('Set-Cookie',
+    `${ADMIN_SESSION_COOKIE}=; HttpOnly; SameSite=Strict; Path=/admin; Max-Age=0`);
+}
+// Passkey (WebAuthn) hitelesítő adatok. Csak nyilvános kulcs tárolódik,
+// a privát kulcs sosem hagyja el a telefont/eszközt. Turso snapshotban
+// marad meg újraindítás után is.
+let adminPasskeys = []; // { id, publicKey(base64url), counter, transports, rpID, createdAt }
+const passkeyChallenges = new Map(); // ip+type -> { challenge, expires }
+function passkeyRp(req) {
+  const host = String(getPublicHost(req) || '').toLowerCase().replace(/:\d{1,5}$/, '');
+  return { rpID: host, origin: `${getPublicProtocol(req)}://${getPublicHost(req)}` };
+}
+
 function adminAuth(req, res) {
   if (!ADMIN_PASSWORD) {
     res.status(503).send('Az admin felület le van tiltva (G_ADMIN_PASSWORD nincs beállítva).');
     return false;
   }
+  if (hasValidAdminSession(req)) return true;
   const ip = getClientIp(req);
   const state = adminAttempts.get(ip) || { fails: 0, lockedUntil: 0 };
   if (Date.now() < state.lockedUntil) {
@@ -4928,6 +4988,146 @@ function adminAuth(req, res) {
   }
   return true;
 }
+
+app.post('/admin/api/login', express.json({ limit: '16kb' }), (req, res) => {
+  if (!adminAuth(req, res)) return;
+  setAdminSessionCookie(req, res);
+  res.json({ ok: true });
+});
+app.post('/admin/api/logout', express.json({ limit: '16kb' }), (req, res) => {
+  clearAdminSessionCookie(res);
+  res.json({ ok: true });
+});
+// Passkey regisztráció: csak bejelentkezett admin indíthatja.
+app.post('/admin/api/passkey/register-options', express.json({ limit: '16kb' }),
+  async (req, res) => {
+    if (!adminAuth(req, res)) return;
+    try {
+      const { rpID } = passkeyRp(req);
+      const options = await generateRegistrationOptions({
+        rpName: 'SZABY Admin',
+        rpID,
+        userName: 'szaby-admin',
+        userDisplayName: 'SZABY Admin',
+        attestationType: 'none',
+        excludeCredentials: adminPasskeys
+          .filter(c => c.rpID === rpID)
+          .map(c => ({ id: c.id, transports: c.transports })),
+        authenticatorSelection: {
+          residentKey: 'preferred', userVerification: 'required'
+        }
+      });
+      passkeyChallenges.set(getClientIp(req) + ':register',
+        { challenge: options.challenge, expires: Date.now() + 5 * 60 * 1000 });
+      res.json(options);
+    } catch (e) {
+      res.status(500).json({ error: 'PASSKEY_OPTIONS_FAILED' });
+    }
+  });
+app.post('/admin/api/passkey/register-verify', express.json({ limit: '64kb' }),
+  async (req, res) => {
+    if (!adminAuth(req, res)) return;
+    const key = getClientIp(req) + ':register';
+    const saved = passkeyChallenges.get(key);
+    passkeyChallenges.delete(key);
+    if (!saved || saved.expires < Date.now()) {
+      return res.status(400).json({ error: 'CHALLENGE_EXPIRED' });
+    }
+    try {
+      const { rpID, origin } = passkeyRp(req);
+      const verification = await verifyRegistrationResponse({
+        response: req.body,
+        expectedChallenge: saved.challenge,
+        expectedOrigin: origin,
+        expectedRPID: rpID,
+        requireUserVerification: true
+      });
+      if (!verification.verified) {
+        return res.status(400).json({ error: 'PASSKEY_NOT_VERIFIED' });
+      }
+      const cred = verification.registrationInfo.credential;
+      adminPasskeys = adminPasskeys.filter(c => c.id !== cred.id);
+      adminPasskeys.push({
+        id: cred.id,
+        publicKey: Buffer.from(cred.publicKey).toString('base64url'),
+        counter: cred.counter,
+        transports: cred.transports || [],
+        rpID,
+        createdAt: new Date().toISOString()
+      });
+      savePersistentStateNow();
+      notifyAdminEvent('🔐 Új admin passkey regisztrálva', req,
+        [`**Domain:** ${rpID}`], 0x57f287).catch(() => {});
+      res.json({ ok: true });
+    } catch (e) {
+      res.status(400).json({ error: 'PASSKEY_REGISTER_FAILED' });
+    }
+  });
+// Passkey belépés: nyilvános végpont, de csak regisztrált eszköz
+// ujjlenyomattal/PIN-nel tud aláírni; sikertelenség naplót kap.
+app.post('/admin/api/passkey/auth-options', express.json({ limit: '16kb' }),
+  async (req, res) => {
+    try {
+      const { rpID } = passkeyRp(req);
+      const credentials = adminPasskeys.filter(c => c.rpID === rpID);
+      if (!credentials.length) {
+        return res.status(404).json({ error: 'NO_PASSKEY' });
+      }
+      const options = await generateAuthenticationOptions({
+        rpID,
+        allowCredentials: credentials.map(c =>
+          ({ id: c.id, transports: c.transports })),
+        userVerification: 'required'
+      });
+      passkeyChallenges.set(getClientIp(req) + ':auth',
+        { challenge: options.challenge, expires: Date.now() + 5 * 60 * 1000 });
+      res.json(options);
+    } catch (e) {
+      res.status(500).json({ error: 'PASSKEY_OPTIONS_FAILED' });
+    }
+  });
+app.post('/admin/api/passkey/auth-verify', express.json({ limit: '64kb' }),
+  async (req, res) => {
+    const key = getClientIp(req) + ':auth';
+    const saved = passkeyChallenges.get(key);
+    passkeyChallenges.delete(key);
+    if (!saved || saved.expires < Date.now()) {
+      return res.status(400).json({ error: 'CHALLENGE_EXPIRED' });
+    }
+    const cred = adminPasskeys.find(c => c.id === (req.body && req.body.id));
+    if (!cred) return res.status(400).json({ error: 'UNKNOWN_PASSKEY' });
+    try {
+      const { rpID, origin } = passkeyRp(req);
+      const verification = await verifyAuthenticationResponse({
+        response: req.body,
+        expectedChallenge: saved.challenge,
+        expectedOrigin: origin,
+        expectedRPID: rpID,
+        credential: {
+          id: cred.id,
+          publicKey: new Uint8Array(Buffer.from(cred.publicKey, 'base64url')),
+          counter: cred.counter,
+          transports: cred.transports
+        },
+        requireUserVerification: true
+      });
+      if (!verification.verified) {
+        notifyAdminEvent('🔐 Sikertelen admin passkey belépés', req, [],
+          0xff304f).catch(() => {});
+        return res.status(401).json({ error: 'PASSKEY_NOT_VERIFIED' });
+      }
+      cred.counter = verification.authenticationInfo.newCounter;
+      savePersistentStateNow();
+      setAdminSessionCookie(req, res);
+      notifyAdminEvent('🔐 Sikeres admin passkey belépés', req, [],
+        0x57f287).catch(() => {});
+      res.json({ ok: true });
+    } catch (e) {
+      notifyAdminEvent('🔐 Sikertelen admin passkey belépés', req, [],
+        0xff304f).catch(() => {});
+      res.status(401).json({ error: 'PASSKEY_AUTH_FAILED' });
+    }
+  });
 
 app.get('/admin', (req, res) => {
   if (!ADMIN_PASSWORD) {
@@ -6199,6 +6399,7 @@ function persistentSnapshot() {
     counterData,
     recentVisitors,
     learnedDeviceProfiles: [...learnedDeviceProfiles.entries()],
+    adminPasskeys,
     learnedProfileSeq
   });
 }
@@ -6246,6 +6447,7 @@ async function loadPersistentState() {
   learnedDeviceProfiles.clear();
   for (const [id, profile] of state.learnedDeviceProfiles || []) learnedDeviceProfiles.set(id, profile);
   learnedProfileSeq = Number(state.learnedProfileSeq || learnedDeviceProfiles.size || 0);
+  if (Array.isArray(state.adminPasskeys)) adminPasskeys = state.adminPasskeys;
   tursoLastSnapshotHash = crypto.createHash('sha256').update(json).digest('hex');
   console.log('💾 Turso mentés betöltve: tiltások és számlálók visszaállítva.');
 }

@@ -17,7 +17,7 @@
     "express": "^4.19.2",
     "javascript-obfuscator": "4.1.1",
     "qrcode": "1.5.4",
-    "socks-proxy-agent": "^8.0.4",
+    "socks-proxy-agent": "^10.1.1",
     "three": "0.128.0"
   },
   "engines": {

@@ -17,6 +17,7 @@ const FILES = [
   'public/szaby/images/youtube-white.png',
   'public/szaby/music/1.mp3',
   'public/szaby/music/2.mp3',
+  'public/szaby/music/holdin-on.mp3',
   'public/szaby/videos/background.mp4',
 ];
 

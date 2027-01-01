@@ -179,9 +179,9 @@ function copyDiscord() {
   navigator.clipboard.writeText(discordHandle).then(() => alert("Discord név másolva!")).catch(() => {});
 }
 const playlist = [{
-  title: "UP DOWN",
-  artist: "Dyce",
-  src: "https://files.catbox.moe/o0rcu1.mp3"
+  title: "Holdin On",
+  artist: "Pascal Junior",
+  src: "/szaby/music/holdin-on.mp3"
 }, {
   title: "Night Drift",
   artist: "SYSTEM",
@@ -193,11 +193,23 @@ const playlist = [{
 }];
 let trackIdx = 0;
 const audio = document.getElementById("bg-music");
-function loadTrack(_0x24fd54) {
+function loadTrack(_0x24fd54, autoplay) {
   const _0x317f7c = playlist[_0x24fd54];
-  audio.src = _0x317f7c.src;
   document.getElementById("track-title").innerText = _0x317f7c.title;
   document.getElementById("track-artist").innerText = _0x317f7c.artist;
+  // Saját fájlhoz aláírt, sessionhöz kötött link kell (fájlvédelem).
+  if (_0x317f7c.src.charAt(0) === "/" && window.__szabySignedAsset) {
+    window.__szabySignedAsset(_0x317f7c.src).then(function (signed) {
+      if (playlist[trackIdx] !== _0x317f7c) return;
+      audio.src = signed || _0x317f7c.src;
+      if (autoplay) audio.play().catch(function () {});
+    }).catch(function () {
+      if (playlist[trackIdx] === _0x317f7c) audio.src = _0x317f7c.src;
+    });
+  } else {
+    audio.src = _0x317f7c.src;
+    if (autoplay) audio.play().catch(function () {});
+  }
 }
 document.getElementById("play-btn").addEventListener("click", () => {
   const _0x49afed = document.getElementById("play-btn");
@@ -211,13 +223,11 @@ document.getElementById("play-btn").addEventListener("click", () => {
 });
 document.getElementById("next-btn").addEventListener("click", () => {
   trackIdx = (trackIdx + 1) % playlist.length;
-  loadTrack(trackIdx);
-  audio.play();
+  loadTrack(trackIdx, true);
 });
 document.getElementById("prev-btn").addEventListener("click", () => {
   trackIdx = (trackIdx - 1 + playlist.length) % playlist.length;
-  loadTrack(trackIdx);
-  audio.play();
+  loadTrack(trackIdx, true);
 });
 audio.addEventListener("timeupdate", () => {
   if (audio.duration) {
